@@ -84,7 +84,7 @@ def parse_ts(value: Any) -> datetime | None:
     text = str(value).strip()
     try:
         if len(text) == 10:  # только дата ГГГГ-ММ-ДД
-            return datetime.fromisoformat(text).replace(tzinfo=timezone.utc)
+            return datetime.fromisoformat(text).replace(tzinfo=MSK).astimezone(timezone.utc)
         dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
@@ -99,6 +99,11 @@ def age_hours(value: Any, now: datetime | None = None) -> float | None:
         return None
     now = now or datetime.now(timezone.utc)
     return round((now - dt).total_seconds() / 3600.0, 1)
+
+
+def is_today(value: Any, now: datetime) -> bool:
+    stamp = parse_ts(value)
+    return bool(stamp and stamp <= now and stamp.astimezone(MSK).date() == now.astimezone(MSK).date())
 
 
 def age_text(hours: float | None) -> str:
@@ -149,27 +154,29 @@ def _bank_balance(cash_actual: dict[str, Any], context: dict[str, Any],
         alfa = num(cash_actual.get("alfa"))
         vtb = num(cash_actual.get("vtb"))
         total = num(cash_actual.get("total"))
-        if not total:
-            total = alfa + vtb
         as_of = str(cash_actual.get("as_of"))
         accounts = []
         if "alfa" in cash_actual:
             accounts.append({"bank": "АО «АЛЬФА-БАНК»", "amount": round(alfa, 2),
                              "as_of": cash_actual.get("alfa_as_of") or as_of,
-                             "confirmed": bool(cash_actual.get("alfa_confirmed", True))})
+                             "confirmed": cash_actual.get("alfa_confirmed", True) is True})
         if "vtb" in cash_actual:
             accounts.append({"bank": "Банк ВТБ (ПАО)", "amount": round(vtb, 2),
                              "as_of": cash_actual.get("vtb_as_of") or as_of,
-                             "confirmed": bool(cash_actual.get("vtb_confirmed", False))})
+                             "confirmed": cash_actual.get("vtb_confirmed", False) is True})
         unconfirmed = round(sum(a["amount"] for a in accounts if not a["confirmed"]), 2)
+        confirmed = [a for a in accounts if a["confirmed"]]
+        if accounts:
+            total = sum(a["amount"] for a in confirmed)
+        complete = all(a["confirmed"] and is_today(a["as_of"], now) for a in accounts)
         hours = age_hours(as_of, now)
         result.update({
-            "known": True, "amount": round(total, 2), "as_of": as_of,
+            "known": bool(confirmed) if accounts else cash_actual.get("total") is not None, "amount": round(total, 2), "as_of": as_of,
             "source": str(cash_actual.get("source") or "Выписка банка (cash_actual.json)"),
             "note": str(cash_actual.get("note") or ""),
             "accounts": accounts,
             "unconfirmed_total": unconfirmed,
-            "stale": hours is not None and hours > STALE_HOURS,
+            "stale": not is_today(as_of, now) or not complete,
             "stale_days": int(hours // 24) if hours is not None else None,
             "age_hours": hours, "age_text": age_text(hours),
         })
@@ -184,7 +191,7 @@ def _bank_balance(cash_actual: dict[str, Any], context: dict[str, Any],
     found = []
     for item in ((context.get("bank") or {}).get("accounts") or []):
         balance = num(item.get("balance"))
-        if item.get("integrated") and balance > 0 and item.get("last_sync"):
+        if item.get("integrated") and item.get("balance") is not None and item.get("last_sync"):
             found.append({
                 "bank": str(item.get("bank") or ""),
                 "amount": round(balance, 2),
@@ -199,7 +206,7 @@ def _bank_balance(cash_actual: dict[str, Any], context: dict[str, Any],
             "as_of": as_of,
             "source": "Контур (context.json, остаток счёта)",
             "accounts": found,
-            "stale": hours is not None and hours > STALE_HOURS,
+            "stale": not all(is_today(x["as_of"], now) for x in found),
             "stale_days": int(hours // 24) if hours is not None else None,
             "age_hours": hours, "age_text": age_text(hours),
             "error": f"Остаток банка на {fmt_date(as_of)} — возраст {age_text(hours)}",
@@ -255,11 +262,11 @@ def _money_block(cash_osv: float, osv: dict[str, Any], bank: dict[str, Any]) -> 
 
 def _freshness(osv: dict[str, Any], context: dict[str, Any],
                bank_ops: dict[str, Any], cash_actual: dict[str, Any],
-               now: datetime) -> dict[str, Any]:
-    """Свежесть источников: любой старше 24 ч → плашка «данные устарели с <дата>»."""
+               now: datetime, documents: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Свежесть источников: проверяем календарную дату в Москве."""
     items: list[dict[str, Any]] = []
 
-    def add(sid: str, label: str, synced_at: Any, content_as_of: Any, note: str = "") -> None:
+    def add(sid: str, label: str, synced_at: Any, content_as_of: Any, note: str = "", require_content: bool = False) -> None:
         synced_dt = parse_ts(synced_at)
         content_dt = parse_ts(content_as_of)
         stamps = [dt for dt in (synced_dt, content_dt) if dt is not None]
@@ -275,31 +282,36 @@ def _freshness(osv: dict[str, Any], context: dict[str, Any],
             "age_hours": hours,
             "age_text": age_text(hours),
             "known": hours is not None,
-            "stale": hours is not None and hours > STALE_HOURS,
+            "stale": not is_today(synced_at, now) or ((require_content or content_as_of is not None) and not is_today(content_as_of, now)),
             "note": note,
         })
 
     add("osv", "ОСВ (Контур.Эврика)", osv.get("synced_at"), None)
     ctx_sources = context.get("sources") or []
-    ctx_content = max(
-        (str(src.get("last_sync")) for src in ctx_sources if src.get("last_sync")),
-        default=None,
-    )
-    add("context", "Контекст сервисов Контура", context.get("synced_at"), ctx_content,
-        "Файл могли перезаписать позже; берём более старую из дат: сборки и данных источников.")
+    add("context", "Контекст сервисов Контура", context.get("synced_at"), None)
+    for src in ctx_sources:
+        add("context_" + str(src.get("id") or src.get("name")), str(src.get("name") or "Сервис Контура"),
+            src.get("last_sync"), None)
+    add("documents", "Архив документов", (documents or {}).get("synced_at"), None)
     ops = bank_ops.get("items") or []
     last_op = max((str(op.get("date"))[:10] for op in ops if op.get("date")), default=None)
-    add("bank_operations", "Выписка банка", bank_ops.get("synced_at"), last_op,
-        "Свежесть по дате последней операции: synced_at файла может быть новее самих данных.")
+    add("bank_operations", "Выписка банка", bank_ops.get("synced_at"), bank_ops.get("statement_through") or last_op,
+        "Свежесть по дате последней операции: synced_at файла может быть новее самих данных.", require_content=True)
     add("cash_actual", "Остаток банка (выписка)", cash_actual.get("as_of"), cash_actual.get("as_of"))
+
+    for key, label in (("alfa", "Альфа-Банк"), ("vtb", "ВТБ")):
+        if key in cash_actual:
+            confirmed = cash_actual.get(key + "_confirmed", key == "alfa") is True
+            add("balance_" + key, label, cash_actual.get(key + "_as_of") or cash_actual.get("as_of"),
+                (cash_actual.get(key + "_as_of") or cash_actual.get("as_of")) if confirmed else None,
+                require_content=True)
 
     stale = [x for x in items if x["stale"]]
     oldest = max(stale, key=lambda x: x["age_hours"] or 0) if stale else None
     banner = ""
     if stale:
-        labels = ", ".join(f"{x['label']} — {x['age_text'].rstrip('.')}" for x in stale)
-        banner = (f"Данные устарели с {fmt_date(oldest['effective_at'])}: {labels}. "
-                  "Обновите источники (ОСВ, выписку банка, контекст).")
+        labels = ", ".join(x["label"] for x in stale)
+        banner = f"Нет подтверждения за {fmt_date(now)}: {labels}."
     return {
         "checked_at": now.astimezone(MSK).isoformat(timespec="seconds"),
         "threshold_hours": STALE_HOURS,
@@ -489,7 +501,7 @@ def build_snapshot() -> dict[str, Any]:
     cash_stale_days = bank.get("stale_days")
     cash_error = str(bank.get("error") or "")
     money = _money_block(cash_osv, osv, bank)
-    freshness = _freshness(osv, context, bank_ops, cash_actual, now)
+    freshness = _freshness(osv, context, bank_ops, cash_actual, now, documents)
     ar_debit = num(m.get("ar_debit"))
     ar_credit = num(m.get("ar_credit"))
     ap_debit = num(m.get("ap_debit"))
@@ -608,8 +620,8 @@ def build_snapshot() -> dict[str, Any]:
             "company": config.COMPANY,
             "inn": config.COMPANY_INN,
             "kpp": config.COMPANY_KPP,
-            "as_of": osv.get("synced_at") or context.get("synced_at") or datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
-            "synced_at": osv.get("synced_at") or context.get("synced_at"),
+            "as_of": osv.get("synced_at") or context.get("synced_at"),
+            "synced_at": osv.get("synced_at"),
             "version": config.APP_VERSION,
             "ai_enabled": bool(config.AI_API_KEY),
             "ai_model": config.AI_MODEL if config.AI_API_KEY else None,
@@ -840,9 +852,10 @@ def health() -> dict[str, Any]:
     context = read_json(config.DATA_DIR / "context.json", {}) or {}
     bank_ops = read_json(config.DATA_DIR / "bank_operations.json", {}) or {}
     cash_actual = read_json(config.DATA_DIR / "cash_actual.json", {}) or {}
+    documents = read_json(config.DATA_DIR / "documents.json", {}) or {}
     now = datetime.now(timezone.utc)
     bank = _bank_balance(cash_actual, context, now)
-    freshness = _freshness(osv, context, bank_ops, cash_actual, now)
+    freshness = _freshness(osv, context, bank_ops, cash_actual, now, documents)
     return {
         "ok": bool(osv) and bool(context),
         "osv_synced_at": osv.get("synced_at"),

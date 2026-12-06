@@ -2722,6 +2722,12 @@
   }
 
   function bindChrome() {
+    $("#section-search").addEventListener("input", function (event) {
+      var query = event.target.value.trim().toLocaleLowerCase("ru");
+      $("#main-nav a").forEach(function (link) {
+        link.classList.toggle("section-filtered", !link.textContent.toLocaleLowerCase("ru").includes(query));
+      });
+    });
 
     $("#menu-btn").addEventListener("click", function () {
       $("#sidebar").classList.add("open");

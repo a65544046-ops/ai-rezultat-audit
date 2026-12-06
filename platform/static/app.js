@@ -239,7 +239,7 @@
       if (team) team.classList.remove("hidden");
       if (menuTeam) menuTeam.classList.remove("hidden");
       if (bottomTeam) bottomTeam.classList.remove("hidden");
-      if (sync && state.syncEnabled) sync.classList.remove("hidden");
+      if (sync) sync.classList.toggle("hidden", !(state.syncEnabled || state.remoteSync));
     } else {
       if (team) team.classList.add("hidden");
       if (menuTeam) menuTeam.classList.add("hidden");
@@ -384,7 +384,8 @@
     var meta = "ОСВ: " + (s.meta.synced_at ? dateTimeFull(s.meta.synced_at) : "нет") + "<br>Контур · только чтение";
     var ingestNote = state.syncEnabled
       ? "ОСВ и банк обновляются кнопкой «Синхр.», оплаты — «Проверить оплаты» в Казначействе."
-      : "ОСВ и банк приходят с Mac-сборщика; на этом сервере кнопка синхронизации выключена.";
+      : state.remoteSync ? "Кнопка «Синхр.» запрашивает выгрузку у офисного Mac."
+      : "Приём запросов на обновление не настроен.";
 
     var kpis = [
       { label: "Выручка без НДС", value: rub(m.revenue_net), sub: "с НДС " + compact(m.revenue_gross), foot: "ОСВ · 90.01/90.03", tone: "mint", bar: 100 },
@@ -2785,16 +2786,33 @@
       if (!confirm("Синхронизировать ОСВ и банковскую выписку? Это только чтение.")) return;
       sync.disabled = true;
       toast("Синхронизация ОСВ и банка…");
-      api("/api/sync", { method: "POST" }).then(function (r) {
+      function waitForCollector(job, until) {
+        return api("/api/sync/status/" + encodeURIComponent(job)).then(function (result) {
+          if (result.state !== "queued" && result.state !== "running") return result;
+          if (Date.now() >= until) return result;
+          return new Promise(function (resolve) { setTimeout(resolve, 5000); })
+            .then(function () { return waitForCollector(job, until); });
+        });
+      }
+      api("/api/sync", { method: "POST" }).then(function (result) {
+        if (!result.job) return result;
+        toast("Запрос принят. Ожидаем выгрузку с офисного Mac.");
+        return waitForCollector(result.job, Date.now() + 10 * 60000);
+      }).then(function (result) {
+        if (result.state === "queued" || result.state === "running") {
+          toast("Запрос остаётся в работе. Получение данных пока не подтверждено.");
+          return;
+        }
         return loadSnapshot().then(function () {
           if (state.page === "treasury") { state.treasury = null; return loadTreasury(); }
-          return r;
+        }).then(function () {
+          if (result.state === "failed") return toast("Сборщик не передал ни одного файла.", true);
+          if (result.state === "partial") return toast("Частичная загрузка. Сервер принял файлов: " + result.files.length + " из 5.", true);
+          if (result.results && Object.values(result.results).some(function (r) { return !r.ok; }))
+            return toast("Один из источников не обновился.", true);
+          toast("Загрузка завершена. Даты источников указаны в отчёте.");
         });
-      }).then(function (r) {
-        var n = r && r.matched ? r.matched.length : 0;
-        toast(n ? ("ОСВ и банк обновлены; оплачено по выписке: " + n) : "ОСВ и банк обновлены");
-        sync.disabled = false;
-      }).catch(function (err) { toast(err.message, true); sync.disabled = false; });
+      }).catch(function (err) { toast(err.message, true); }).finally(function () { sync.disabled = false; });
     });
     window.addEventListener("hashchange", route);
     window.addEventListener("beforeinstallprompt", function (e) {
@@ -2873,6 +2891,7 @@
     api("/api/me").then(function (data) {
       state.me = data.user;
       state.syncEnabled = data.sync_enabled !== false;
+      state.remoteSync = data.remote_sync_enabled === true;
       renderUser();
       bindChrome();
       registerSW();

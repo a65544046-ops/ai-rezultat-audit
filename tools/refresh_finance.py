@@ -43,6 +43,23 @@ def collect(root, script, name):
     return snapshot
 
 
+DETAIL_FILES = ("creditors.json", "debtors.json", "loans.json")
+
+
+def read_detail(root, name):
+    snapshot = json.loads((root / "data/live" / name).read_text())
+    now = datetime.now(MSK)
+    for field in (snapshot.get("synced_at"), snapshot.get("report_through") or snapshot.get("as_of")):
+        if not isinstance(field, str):
+            raise ValueError("нет даты источника")
+        stamp = datetime.fromisoformat(field.replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=MSK if len(field) == 10 else timezone.utc)
+        if stamp > now or stamp.astimezone(MSK).date() != now.date():
+            raise ValueError("расшифровка не за сегодня")
+    return snapshot
+
+
 def refresh(root, token):
     package = {}
     for script, name in COLLECTORS.items():
@@ -50,6 +67,11 @@ def refresh(root, token):
             package[name] = collect(root, script, name)
         except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
             print(f"{name}: сбор не подтверждён ({type(exc).__name__})", file=sys.stderr)
+    for name in DETAIL_FILES:
+        try:
+            package[name] = read_detail(root, name)
+        except (OSError, ValueError, AttributeError) as exc:
+            print(f"{name}: нет подтверждённой выгрузки за сегодня ({type(exc).__name__})", file=sys.stderr)
     if package:
         req = Request("https://airezultat.ru/api/ingest",
                       data=json.dumps({"files": package}).encode(),
@@ -59,7 +81,7 @@ def refresh(root, token):
         if receipt.get("ok") is not True or set(receipt.get("files", [])) != set(package):
             raise ValueError("сервер не подтвердил принятые файлы")
         print(datetime.now(MSK).isoformat(), "Принято:", ", ".join(package))
-    return 0 if len(package) == len(COLLECTORS) else 1
+    return 0 if len(package) == len(COLLECTORS) + len(DETAIL_FILES) else 1
 
 
 def main():

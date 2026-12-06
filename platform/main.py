@@ -10,6 +10,8 @@ import os
 import shutil
 import subprocess
 import sys
+import time
+import uuid
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -30,6 +32,11 @@ STATIC = config.STATIC_DIR
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_db()
+    with db.db() as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS finance_refresh (
+            slot INTEGER PRIMARY KEY CHECK (slot = 1), job TEXT NOT NULL, state TEXT NOT NULL,
+            lease TEXT, deadline INTEGER NOT NULL DEFAULT 0, files TEXT NOT NULL DEFAULT '[]'
+        )""")
     db.cleanup_sessions()
     shifts.ensure_schema()
     autopay.seed()
@@ -518,6 +525,7 @@ def me(request: Request, user: dict = Depends(current_user)):
         "ai_enabled": bool(config.AI_API_KEY),
         "ai_model": config.AI_MODEL if config.AI_API_KEY else None,
         "sync_enabled": bool(config.COLLECTORS_ENABLED),
+        "remote_sync_enabled": remote_refresh_enabled(),
         "version": config.APP_VERSION,
     }
     response = JSONResponse(payload)
@@ -710,9 +718,75 @@ def screenshots(limit: int = 100, user: dict = Depends(require_owner)):
     return {"items": items[: max(1, min(limit, 500))]}
 
 
+def remote_refresh_enabled() -> bool:
+    return bool(not config.COLLECTORS_ENABLED and config.INGEST_TOKEN
+                and not config.INGEST_TOKEN.startswith("CHANGE_ME"))
+
+
+def enqueue_refresh() -> dict:
+    with db.db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT job, state FROM finance_refresh WHERE slot=1").fetchone()
+        if row and row["state"] in ("queued", "running"):
+            return {"job": row["job"], "state": row["state"]}
+        job = uuid.uuid4().hex
+        conn.execute("INSERT OR REPLACE INTO finance_refresh(slot, job, state) VALUES(1, ?, 'queued')", (job,))
+        return {"job": job, "state": "queued"}
+
+
+@app.get("/api/sync/status/{job}")
+def refresh_status(job: str, user: dict = Depends(require_owner)):
+    with db.db() as conn:
+        row = conn.execute("SELECT state, files FROM finance_refresh WHERE job=?", (job,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Запрос обновления уже заменён новым")
+    return {"state": row["state"], "files": json.loads(row["files"])}
+
+
+@app.post("/api/sync/claim")
+def claim_refresh(request: Request):
+    ingest_guard(request)
+    with db.db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        now = int(time.time())
+        row = conn.execute("""SELECT job FROM finance_refresh WHERE slot=1
+                            AND (state='queued' OR (state='running' AND deadline<=?))""", (now,)).fetchone()
+        if not row:
+            return {"job": None}
+        lease = uuid.uuid4().hex
+        conn.execute("UPDATE finance_refresh SET state='running', lease=?, deadline=? WHERE slot=1",
+                     (lease, now + 600))
+        return {"job": row["job"], "lease": lease}
+
+
+class RefreshReceipt(BaseModel):
+    job: str = Field(max_length=32)
+    lease: str = Field(max_length=32)
+    files: list[str] = Field(default_factory=list, max_length=5)
+
+
+@app.post("/api/sync/result")
+def finish_refresh(body: RefreshReceipt, request: Request):
+    ingest_guard(request)
+    files = set(body.files)
+    expected = {"osv.json", "bank_operations.json", "creditors.json", "debtors.json", "loans.json"}
+    if not files <= expected:
+        raise HTTPException(status_code=422, detail="Неизвестный источник")
+    status = "complete" if files == expected else ("partial" if files else "failed")
+    with db.db() as conn:
+        updated = conn.execute("""UPDATE finance_refresh SET state=?, files=?, lease=NULL
+                                WHERE slot=1 AND job=? AND lease=? AND state='running'""",
+                               (status, json.dumps(sorted(files)), body.job, body.lease))
+        if not updated.rowcount:
+            raise HTTPException(status_code=409, detail="Устаревшее подтверждение сборщика")
+    return {"state": status}
+
+
 @app.post("/api/sync")
 def sync(request: Request, user: dict = Depends(require_owner)):
     csrf_guard(request)
+    if remote_refresh_enabled():
+        return JSONResponse(enqueue_refresh(), status_code=202)
     if not config.COLLECTORS_ENABLED:
         raise HTTPException(status_code=503, detail="Сборщик данных выключен на этом сервере")
     collectors = [

@@ -1,0 +1,11 @@
+.venv/
+data/app.db
+data/app.db-wal
+data/app.db-shm
+.env
+.admin-password
+.app-secret
+__pycache__/
+*.pyc
+
+.env.production

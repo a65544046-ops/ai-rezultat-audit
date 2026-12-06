@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#070b11">
+<title>Приглашение — Финансы ООО «Результат»</title>
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icons/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Результат">
+<link rel="stylesheet" href="/static/styles.css?v=20261120-3">
+</head>
+<body class="login-page">
+  <section class="login-art" aria-hidden="true">
+    <div class="eyebrow"><i></i> Финансы · Контур · live</div>
+    <h1>Добро<br><span class="muted">пожаловать.</span></h1>
+    <p>Вас пригласили в финансовый контур ООО «Результат». Создайте личный пароль — и увидите ОСВ, банк, налоги, акты и казначейство.</p>
+    <div class="checks">
+      <span><span class="dot dot-green"></span> ОСВ live</span>
+      <span><span class="dot dot-green"></span> Банк live</span>
+      <span><span class="dot dot-green"></span> Казначейство</span>
+      <span><span class="dot dot-green"></span> Документы</span>
+    </div>
+  </section>
+
+  <form class="login-card" id="invite-form" autocomplete="on">
+    <div class="brand">
+      <span class="brand-mark">Р</span>
+      <span class="brand-text"><strong>ООО «Результат»</strong><small>ИНН 9734027066 · ОСН</small></span>
+    </div>
+    <h2>Приглашение</h2>
+    <p class="sub">Одноразовая ссылка. Задайте пароль — после этого войдёте в приложение.</p>
+    <div class="login-error" id="invite-error" role="alert"></div>
+    <div class="field">
+      <label>Email</label>
+      <input id="invite-email" type="email" readonly value="Проверяем ссылку…">
+    </div>
+    <div class="field">
+      <label for="invite-name">Имя</label>
+      <input id="invite-name" name="name" type="text" maxlength="120" placeholder="Имя Фамилия" required>
+    </div>
+    <div class="field">
+      <label for="invite-password">Пароль</label>
+      <input id="invite-password" name="password" type="password" minlength="10" autocomplete="new-password" placeholder="Минимум 10 символов" required>
+    </div>
+    <div class="field">
+      <label for="invite-password2">Повторите пароль</label>
+      <input id="invite-password2" name="password2" type="password" minlength="10" autocomplete="new-password" placeholder="Ещё раз" required>
+    </div>
+    <button class="btn btn-primary" id="invite-submit" type="submit" style="width:100%;height:40px">Создать доступ</button>
+    <div class="login-note" id="invite-note">Ссылка действует 7 дней и только один раз.</div>
+    <div class="login-foot">Пароль хранится в виде PBKDF2-хеша. После входа его можно сменить в меню.</div>
+  </form>
+
+  <script src="/static/invite.js?v=20261120-3" defer></script>
+</body>
+</html>

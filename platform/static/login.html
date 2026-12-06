@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#070b11">
+<title>Вход — Финансы ООО «Результат»</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icons/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Результат">
+<link rel="stylesheet" href="/static/styles.css?v=20261130-2">
+</head>
+<body class="login-page">
+  <section class="login-art" aria-hidden="true">
+    <div class="eyebrow"><i></i> Финансы · Контур · live</div>
+    <h1>Цифры<br><span class="muted">под контролем.</span></h1>
+    <p>Один вход — ОСВ, банк, налоги, акты сверки и AI-аналитик по вашим цифрам. Данные тянутся из Контура, а не из ручных файлов.</p>
+    <div class="checks">
+      <span><span class="dot dot-green"></span> ОСВ live</span>
+      <span><span class="dot dot-green"></span> Банк live</span>
+      <span><span class="dot dot-amber"></span> ЕНС частично</span>
+      <span><span class="dot dot-green"></span> Чат по цифрам</span>
+    </div>
+  </section>
+
+  <form class="login-card" id="login-form" autocomplete="on">
+    <div class="brand">
+      <span class="brand-mark">Р</span>
+      <span class="brand-text"><strong>ООО «Результат»</strong><small>ИНН 9734027066 · ОСН</small></span>
+    </div>
+    <h2>Вход в финансы</h2>
+    <p class="sub">Доступ выдаёт администратор. Пароль — личный, не передавайте его коллегам.</p>
+    <div class="login-error" id="login-error" role="alert"></div>
+    <div class="field">
+      <label for="email">Логин или email</label>
+      <input id="email" name="email" type="text" inputmode="text" autocomplete="username" placeholder="0887 или name@company.ru" required>
+    </div>
+    <div class="field">
+      <label for="password">Пароль</label>
+      <div class="password-wrap">
+        <input id="password" name="password" type="password" autocomplete="current-password" placeholder="••••••••••" required>
+        <button class="password-toggle" type="button" id="password-toggle" aria-label="Показать пароль" aria-pressed="false">Показать</button>
+      </div>
+    </div>
+    <button class="btn btn-primary" id="login-submit" type="submit" style="width:100%;height:40px">Войти</button>
+    <div class="login-note">Если доступа нет или забыли пароль — напишите администратору: он пришлёт приглашение или сбросит пароль. Открытой регистрации нет — финансовые данные видят только сотрудники с ролью.</div>
+    <div class="login-foot">Приложение работает в Chrome, Safari, Firefox и Edge; на iPhone и Android устанавливается на домашний экран.</div>
+  </form>
+
+  <script src="/static/login.js?v=20261130-1" defer></script>
+</body>
+</html>

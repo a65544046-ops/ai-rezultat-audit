@@ -388,8 +388,8 @@
 
     var kpis = [
       { label: "Выручка без НДС", value: rub(m.revenue_net), sub: "с НДС " + compact(m.revenue_gross), foot: "ОСВ · 90.01/90.03", tone: "mint", bar: 100 },
-      { label: "Кредиторка 60", value: rub(m.ap_credit), sub: "чистая " + compact(m.ap_net), foot: "ОСВ · 60 Кт", tone: "red", bar: Math.min(100, (m.ap_credit / Math.max(m.ap_credit, 1)) * 100) },
-      { label: "Дебиторка 62", value: rub(m.ar_debit), sub: "62 Кт " + compact(m.ar_credit) + " — займы " + compact(loans.loans_total || 0), foot: "ОСВ · 62", tone: "amber", bar: 100 },
+      { label: "Кредиторка 60", value: rub(m.ap_credit), sub: "авансы поставщикам " + compact(m.ap_debit), foot: "ОСВ · 60 Кт", tone: "red", bar: Math.min(100, (m.ap_credit / Math.max(m.ap_credit, 1)) * 100) },
+      { label: "Дебиторка 62", value: rub(m.ar_debit), sub: "62 Кт " + compact(m.ar_credit), foot: "ОСВ · 62", tone: "amber", bar: 100 },
       { label: "Деньги · банк", value: mb.known ? rub(mb.amount) : "нет данных", sub: (ma.known !== false ? "по учёту (ОСВ 51) " + compact(ma.amount) : "нет данных ОСВ") + (mb.known ? " · выписка на " + dateShort(mb.as_of) : " · нужна выписка"), foot: mb.known ? (mb.stale ? "выписка устарела · " + (mb.age_text || "") : "последняя выписка") : "банк не подтверждён", tone: mb.known ? (mb.stale ? "amber" : "green") : "amber", bar: 100 }
     ];
     var kpiHtml = kpis.map(function (k) {
@@ -951,7 +951,17 @@
     var actual = s.cash_confirmed ? (s.cash_actual || null) : null;
     var accounts = bank.accounts || [];
     var cred = s.creditors || {};
-    var mainCreditor = (cred.creditors || [])[0] || {};
+    var debtors = s.debtors || {};
+    var creditorHtml = (cred.creditors || []).map(function (c) {
+      return '<div class="list-item"><div class="li-body"><div class="li-title">' + esc(c.name) + '</div></div><span class="li-amount">' + (c.net == null ? "—" : rub2(c.net)) + '</span></div>';
+    }).join("");
+    var debtorHtml = (debtors.items || []).map(function (d) {
+      return '<div class="list-item"><div class="li-body"><div class="li-title">' + esc(d.name) + '</div><div class="li-detail">' + esc(d.contract || "") + '</div></div><span class="li-amount">' + (d.debit == null ? "—" : rub2(d.debit)) + '</span></div>';
+    }).join("");
+    function detailDate(detail) {
+      var day = detail.report_through || detail.as_of;
+      return day ? "Данные на " + esc(dateShort(day)) : "Дата расшифровки не подтверждена";
+    }
     var advances = cred.advances || [];
     var loans = s.loans || {};
     var lenders = loans.lenders || [];
@@ -962,7 +972,7 @@
     var otherHtml = loanOther.map(function (l) {
       return '<div class="list-item"><span class="li-icon"><svg class="icon"><use href="#i-alert"/></svg></span><div class="li-body"><div class="li-title">' + esc(l.name) + '</div><div class="li-detail">' + dateShort(l.date) + ' · ' + esc(l.purpose) + ' · ' + esc(l.note) + '</div></div><span class="li-amount">' + rub2(l.amount) + '</span></div>';
     }).join("");
-    var advanceHtml = advances.slice(0, 6).map(function (a) {
+    var advanceHtml = advances.map(function (a) {
       return '<div class="list-item"><span class="li-icon"><svg class="icon"><use href="#i-bank"/></svg></span><div class="li-body"><div class="li-title">' + esc(a.name) + '</div><div class="li-detail">ИНН ' + esc(a.inn || "—") + (a.note ? " · " + esc(a.note) : "") + '</div></div><span class="li-amount">' + rub2(a.debit) + '</span></div>';
     }).join("");
     var alfaAccount = accounts.filter(function (x) { return /АЛЬФА/i.test(x.bank || ""); })[0] || {};
@@ -1001,7 +1011,7 @@
       ${head("Деньги", "счета, остатки, интеграции", "операций: " + esc(bank.operations_count || 0) + "<br>интеграций: " + esc(bank.integration_count || 0))}
       <div class="grid" style="margin-bottom:14px">${moneyReconCard(money)}</div>
       <div class="grid">${accountCards}
-        <article class="card span-4 kpi"><div class="kicker">Займы 62 Кт</div><div class="kpi-value amber">${rub2(loans.loans_total || 0)}</div><div class="kpi-sub">${loans.lenders_count || 0} займодавца · ещё ${rub2(loans.other_total || 0)} — УК</div><div class="kpi-foot"><span class="dot dot-amber"></span>на 66/67, не 62</div></article>
+        <article class="card span-4 kpi"><div class="kicker">Займы 62 Кт</div><div class="kpi-value amber">${loans.loans_total == null ? "—" : rub2(loans.loans_total)}</div><div class="kpi-sub">${detailDate(loans)}</div><div class="kpi-foot"><span class="dot dot-amber"></span>на 66/67, не 62</div></article>
       </div>
       <div class="grid" style="margin-top:14px">
         <article class="card span-7">
@@ -1011,7 +1021,7 @@
             <div class="recon-row"><span>Деньги · банк</span><span></span><span class="v">${mb.known ? rub2(mb.amount) : "нет данных"}</span><span class="d">${mb.known ? esc(dateShort(mb.as_of)) : "нужна выписка"}</span></div>
             <div class="recon-row"><span>Деньги · учёт (ОСВ 51)</span><span></span><span class="v">${money.accounting && money.accounting.known !== false ? rub2(money.accounting.amount) : "нет данных"}</span><span class="d">${money.accounting && money.accounting.as_of ? esc(dateShort(money.accounting.as_of)) : "нет данных"}</span></div>
             <div class="recon-row"><span>Кредиторка 60</span><span></span><span class="v">${rub2(m.ap_credit)}</span><span class="d neg">${nf(apCover, 1)}%</span></div>
-            <div class="recon-row"><span>62 Кт — займы</span><span></span><span class="v">${rub2(m.ar_credit)}</span><span class="d neg">отдельно</span></div>
+            <div class="recon-row"><span>Кредитовое сальдо 62</span><span></span><span class="v">${rub2(m.ar_credit)}</span><span class="d neg">отдельно</span></div>
           </div>
           <p class="card-note">Покрытие считается по остатку банка (последняя выписка), а не по ОСВ: ОСВ 51 — учётный остаток, он отстаёт от банка на непроведённые операции. Лизинг, аренда, зарплата и возврат займов сюда не входят — это нижняя граница риска.</p>
         </article>
@@ -1020,27 +1030,32 @@
           <div class="list">
             <div class="list-item"><span class="li-icon"><svg class="icon"><use href="#i-check"/></svg></span><div class="li-body"><div class="li-title">Банк по выписке</div><div class="li-detail">${mb.known ? rub2(mb.amount) + " на " + esc(dateShort(mb.as_of)) + (mb.stale ? " · остаток устарел (" + esc(mb.age_text || "") + ")" : "") : "нет подтверждённого остатка — нужна выписка"}</div></div></div>
             <div class="list-item"><span class="li-icon"><svg class="icon"><use href="#i-alert"/></svg></span><div class="li-body"><div class="li-title">ОСВ 51 — это учёт, не банк</div><div class="li-detail">По учёту ${money.accounting && money.accounting.known !== false ? rub2(money.accounting.amount) : "нет данных"}. ${esc(money.diff_text || "")}</div></div></div>
-            <div class="list-item"><span class="li-icon"><svg class="icon"><use href="#i-alert"/></svg></span><div class="li-body"><div class="li-title">62 Кт — не долг покупателей</div><div class="li-detail">${rub2(loans.loans_total || 0)} — займы, ещё ${rub2(loans.other_total || 0)} — взнос в УК; разнести на 66/67 и 75/80.</div></div></div>
+            <div class="list-item"><span class="li-icon"><svg class="icon"><use href="#i-alert"/></svg></span><div class="li-body"><div class="li-title">62 Кт — не долг покупателей</div><div class="li-detail">Дебиторка покупателей отражена по дебету. Состав кредитового остатка приведён в отдельной расшифровке.</div></div></div>
           </div>
           <p class="card-note">Данные из Контура и последней выписки. Если банк не подтверждён — так и написано «нет данных».</p>
         </article>
       </div>
       <article class="card" style="margin-top:14px">
-        <div class="card-head"><div><span class="kicker">62 · займы</span><h3 style="font-size:20px">Кто дал и сколько</h3></div><span class="badge badge-amber">Кт ${rub2(loans.total_62_credit || m.ar_credit)}</span></div>
+        <div class="card-head"><div><span class="kicker">62 · займы</span><h3 style="font-size:20px">Кто дал и сколько</h3></div><span class="badge badge-amber">ОСВ Кт ${rub2(m.ar_credit)}</span></div>
         <div class="list">${lenderHtml}</div>
         <div class="list" style="margin-top:4px">${otherHtml}</div>
-        <p class="card-note"><strong>Займы — ${rub2(loans.loans_total || 0)}.</strong> Всё это записано в 62 Кт, а не в 66/67. Ещё ${rub2(loans.other_total || 0)} — взнос в уставный капитал от Федотова Е. В.; он ошибочно попал в 62, его место — 75/80. Итого 62 Кт: ${rub2(loans.total_62_credit || m.ar_credit)}.</p>
+        <p class="card-note">${detailDate(loans)} · ${sourceStatus(s, "loans")}</p>
       </article>
       <article class="card" style="margin-top:14px">
-        <div class="card-head"><div><span class="kicker">60 · расшифровка</span><h3 style="font-size:20px">Кому и сколько должна компания</h3></div><span class="badge badge-red">Кт ${rub2(cred.credit_balance || m.ap_credit)}</span></div>
+        <div class="card-head"><div><span class="kicker">60 · расшифровка</span><h3 style="font-size:20px">Кому и сколько должна компания</h3></div><span class="badge badge-red">ОСВ Кт ${rub2(m.ap_credit)}</span></div>
         <div class="list">
-          <div class="list-item"><span class="li-icon"><svg class="icon"><use href="#i-alert"/></svg></span><div class="li-body"><div class="li-title">${esc(mainCreditor.name || "—")}</div><div class="li-detail">ИНН ${esc(mainCreditor.inn || "—")} · начислено ${rub2(mainCreditor.credit || 0)} · оплачено ${rub2(mainCreditor.debit || 0)}</div></div><span class="li-amount">${rub2(mainCreditor.net || cred.credit_balance || 0)}</span></div>
+        ${creditorHtml || "Расшифровка поставщиков отсутствует"}
         </div>
-        <p class="card-note"><strong>Вся кредиторка 60 — это Хапова.</strong> Остальные поставщики закрыты в ноль; 60 Дт ${rub2(cred.debit_balance || 0)} — это авансы, а не долг. Чистая кредиторка 60: ${rub2(cred.net || (cred.credit_balance - cred.debit_balance))}.</p>
+        <p class="card-note">${detailDate(cred)} · ${sourceStatus(s, "creditors")}</p>
         <div class="list" style="margin-top:4px">
-          <div class="list-item"><div class="li-body"><div class="li-title" style="font-size:10.5px">Авансы (60 Дт), всего ${rub2(cred.debit_balance || 0)}</div></div></div>
+          <div class="list-item"><div class="li-body"><div class="li-title" style="font-size:10.5px">Авансы (ОСВ 60 Дт), всего ${rub2(m.ap_debit)}</div></div></div>
           ${advanceHtml}
         </div>
+      </article>
+      <article class="card" style="margin-top:14px">
+        <div class="card-head"><h3>Дебиторка покупателей</h3><span class="badge badge-amber">ОСВ 62 Дт ${rub2(m.ar_debit)}</span></div>
+        <div class="list">${debtorHtml || "Расшифровка покупателей отсутствует"}</div>
+        <p class="card-note">${detailDate(debtors)} · ${sourceStatus(s, "debtors")}</p>
       </article>`;
   }
 

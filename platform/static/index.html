@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Результат">
-<link rel="stylesheet" href="/static/styles.css?v=20261204-2">
+<link rel="stylesheet" href="/static/styles.css?v=20261206-ui">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -52,6 +52,7 @@
       <span class="brand-mark">Р</span>
       <span class="brand-text"><strong>ООО «Результат»</strong><small>финансы · Контур</small></span>
     </a>
+    <input class="section-search" id="section-search" type="search" aria-label="Найти раздел" placeholder="Найти раздел" aria-controls="main-nav">
     <nav class="nav" id="main-nav" aria-label="Разделы">
       <a href="#/pulse" data-page="pulse"><svg class="icon"><use href="#i-pulse"/></svg> Пульс</a>
       <a href="#/ledger" data-page="ledger"><svg class="icon"><use href="#i-ledger"/></svg> Учёт · ОСВ</a>
@@ -64,9 +65,9 @@
       <a href="#/taxes" data-page="taxes"><svg class="icon"><use href="#i-tax"/></svg> Налоги</a>
       <a href="#/acts" data-page="acts"><svg class="icon"><use href="#i-acts"/></svg> Акты сверки <span class="nav-badge" id="acts-badge">2</span></a>
       <a href="#/data" data-page="data"><svg class="icon"><use href="#i-ledger"/></svg> Данные</a>
-      <a href="#/marketing" data-page="marketing"><svg class="icon"><use href="#i-reports"/></svg> Маркетинг</a>
+      <a href="#/marketing" data-page="marketing"><svg class="icon"><use href="#i-pulse"/></svg> Маркетинг</a>
       <a href="#/sales" data-page="sales"><svg class="icon"><use href="#i-treasury"/></svg> Продажи</a>
-      <a href="#/agents" data-page="agents"><svg class="icon"><use href="#i-users"/></svg> Агенты</a>
+      <a href="#/agents" data-page="agents"><svg class="icon"><use href="#i-team"/></svg> Агенты</a>
       <a href="#/growth" data-page="growth"><svg class="icon"><use href="#i-refresh"/></svg> Развитие</a>
       <a href="#/processes" data-page="processes"><svg class="icon"><use href="#i-refresh"/></svg> Процессы</a>
       <a href="#/documents" data-page="documents"><svg class="icon"><use href="#i-docs"/></svg> Документы</a>
@@ -129,6 +130,6 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <noscript><div style="padding:24px;color:#fff">Для работы приложения включите JavaScript.</div></noscript>
-<script src="/static/app.js?v=20261204-2" defer></script>
+<script src="/static/app.js?v=20261206-ui" defer></script>
 </body>
 </html>

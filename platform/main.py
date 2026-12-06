@@ -607,7 +607,7 @@ def healthz():
 
 INGEST_FILES = {
     "osv.json", "osv-raw.json", "context.json", "documents.json",
-    "creditors.json", "loans.json", "bank_operations.json",
+    "creditors.json", "debtors.json", "loans.json", "bank_operations.json",
 }
 
 
@@ -631,6 +631,13 @@ def ingest(body: IngestIn, request: Request):
             return isinstance(value.get("items"), list)
         if name == "documents.json":
             return isinstance(value.get("groups"), list)
+        if name == "debtors.json":
+            rows = value.get("items")
+            return isinstance(rows, list) and all(
+                isinstance(row, dict) and isinstance(row.get("name"), str) and row["name"].strip()
+                and type(row.get("debit")) in (int, float) and 0 <= row["debit"] < float("inf")
+                for row in rows
+            )
         if name == "loans.json":
             return isinstance(value.get("lenders"), list)
         return True

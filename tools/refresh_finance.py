@@ -12,6 +12,7 @@ from pathlib import Path
 import plistlib
 import subprocess
 import sys
+import time
 from urllib.error import HTTPError
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
@@ -73,15 +74,43 @@ def refresh(root, token):
         except (OSError, ValueError, AttributeError) as exc:
             print(f"{name}: нет подтверждённой выгрузки за сегодня ({type(exc).__name__})", file=sys.stderr)
     if package:
-        req = Request("https://airezultat.ru/api/ingest",
-                      data=json.dumps({"files": package}).encode(),
-                      headers={"Content-Type": "application/json", "X-Ingest-Token": token})
-        with build_opener(NoRedirect()).open(req, timeout=60) as response:
-            receipt = json.load(response)
+        receipt = post("ingest", token, {"files": package})
         if receipt.get("ok") is not True or set(receipt.get("files", [])) != set(package):
             raise ValueError("сервер не подтвердил принятые файлы")
         print(datetime.now(MSK).isoformat(), "Принято:", ", ".join(package))
-    return 0 if len(package) == len(COLLECTORS) + len(DETAIL_FILES) else 1
+    return list(package)
+
+
+def post(path, token, payload):
+    req = Request("https://airezultat.ru/api/" + path, data=json.dumps(payload).encode(),
+                  headers={"Content-Type": "application/json", "X-Ingest-Token": token})
+    with build_opener(NoRedirect()).open(req, timeout=60) as response:
+        return json.load(response)
+
+
+def poll(root, token):
+    marker = root / "data/live/.finance-last-run"
+    try:
+        due = time.time() - marker.stat().st_mtime >= 900
+    except FileNotFoundError:
+        due = True
+    try:
+        claim = post("sync/claim", token, {})
+    except (OSError, ValueError):
+        if not due:
+            raise
+        claim = {}
+    if not claim.get("job") and not due:
+        return 0
+    files = []
+    try:
+        files = refresh(root, token)
+        if files:
+            marker.touch()
+    finally:
+        if claim.get("job"):
+            post("sync/result", token, {"job": claim["job"], "lease": claim["lease"], "files": files})
+    return 0 if len(files) == len(COLLECTORS) + len(DETAIL_FILES) else 1
 
 
 def main():
@@ -89,6 +118,7 @@ def main():
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--token-file", type=Path, required=True)
     parser.add_argument("--install", action="store_true")
+    parser.add_argument("--poll", action="store_true")
     args = parser.parse_args()
     root, credential = args.root.resolve(), args.token_file.resolve()
     if credential.stat().st_mode & 0o077 or credential.stat().st_uid != os.getuid():
@@ -97,7 +127,9 @@ def main():
     if not token or not all((root / "collector" / s).is_file() for s in COLLECTORS):
         parser.error("проверьте токен и каталог с обоими сборщиками")
     if not args.install:
-        return refresh(root, token)
+        if args.poll:
+            return poll(root, token)
+        return 0 if len(refresh(root, token)) == len(COLLECTORS) + len(DETAIL_FILES) else 1
     if sys.platform != "darwin":
         parser.error("установка расписания выполняется на Mac со сборщиками")
     plist = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
@@ -105,7 +137,7 @@ def main():
     plist.parent.mkdir(parents=True, exist_ok=True)
     log.parent.mkdir(parents=True, exist_ok=True)
     config = dict(Label=LABEL, ProgramArguments=[sys.executable, str(Path(__file__).resolve()),
-                  "--root", str(root), "--token-file", str(credential)], StartInterval=900,
+                  "--root", str(root), "--token-file", str(credential), "--poll"], StartInterval=60,
                   RunAtLoad=True, StandardOutPath=str(log), StandardErrorPath=str(log))
     temporary = plist.with_suffix(".new")
     temporary.write_bytes(plistlib.dumps(config))

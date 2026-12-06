@@ -683,3 +683,37 @@ body.wm-on, body.wm-on * { -webkit-user-select: none; user-select: none; }
 .ai-note .icon{flex:0 0 auto;width:16px;height:16px;color:var(--amber);margin-top:1px}
 @media (max-width:900px){.money-grid{grid-template-columns:1fr}.stale-banner{width:calc(100% - 36px);font-size:10.5px}.money-accounts .badge{white-space:normal;text-align:left}}
 @media (max-width:600px){.money-value{font-size:20px}.stale-banner{width:calc(100% - 28px)}}
+
+/* Navigation and dashboard colour system. Financial status colours stay semantic. */
+@media screen {
+  .sidebar { overflow-y: auto; overscroll-behavior: contain; }
+  .sidebar > * { flex-shrink: 0; }
+  .section-search {
+    width: 100%; padding: 10px 12px; border: 1px solid var(--line-2);
+    border-radius: 12px; background: var(--panel); color: var(--text);
+  }
+  .nav a.section-filtered { display: none; }
+  .nav .icon { color: var(--blue); }
+  .nav :is([data-page="money"],[data-page="treasury"],[data-page="autopilot"]) .icon { color: var(--mint); }
+  .nav :is([data-page="marketing"],[data-page="sales"],[data-page="growth"]) .icon { color: var(--gold); }
+  .nav :is([data-page="chat"],[data-page="agents"],[data-page="processes"]) .icon { color: var(--violet); }
+  .brand-mark { background: linear-gradient(140deg,#ffe2a3,#ff906d 60%,#cf73df); color: #34203c; }
+  .page-head {
+    padding: clamp(16px,2.4vw,32px); border: 0; border-radius: 18px;
+    background: radial-gradient(ellipse at 98% 0%,#8b465d,transparent 48%),
+                linear-gradient(110deg,#272345,#443478 62%,#59384f); color: #fff;
+  }
+  .page-head h2 { font-size: clamp(23px,2.7vw,40px); }
+  .page-head p,.page-head .head-meta { color: #eee7fb; }
+  .kpi { --card-accent: var(--blue); border-top: 3px solid var(--card-accent);
+    background: linear-gradient(135deg,color-mix(in srgb,var(--card-accent) 13%,var(--panel)),var(--panel) 75%); }
+  .kpi:nth-child(4n+2) { --card-accent: var(--violet); }
+  .kpi:nth-child(4n+3) { --card-accent: var(--gold); }
+  .kpi:nth-child(4n) { --card-accent: var(--mint); }
+  .kpi .kpi-value,.money-value { white-space: normal; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+}
+@media screen and (max-width: 760px) {
+  .section-search,.composer textarea { font-size: 16px; }
+  .sidebar nav a,.bottom-nav a { min-height: 44px; }
+  .page-head { align-items: flex-start; }
+}

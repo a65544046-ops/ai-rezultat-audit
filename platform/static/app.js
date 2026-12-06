@@ -109,6 +109,12 @@
       '</article>';
   }
 
+  function sourceStatus(snapshot, id) {
+    var sources = (snapshot.freshness || {}).sources || [];
+    var source = sources.find(function (item) { return item.id === id; });
+    return source && source.known && !source.stale ? "за сегодня" : "нет подтверждения за сегодня";
+  }
+
   function dateShort(s) {
     if (!s) return "—";
     var d = new Date(s);
@@ -253,13 +259,19 @@
       text.textContent = "нет данных";
       return;
     }
-    var synced = s.meta && s.meta.synced_at;
+    var synced = s.osv && s.osv.synced_at;
     var fr = s.freshness || {};
     var stale = !!fr.stale;
     pill.className = "live-pill" + (synced && !stale ? "" : " warn");
     text.textContent = (synced ? ("ОСВ " + dateTimeFull(synced)) : "ОСВ: нет синхронизации") + (stale ? " · данные устарели" : "");
     var ss = $("#ss-osv");
     if (ss) ss.textContent = synced ? dateTimeFull(synced) : "—";
+    var bankStatus = $("#side-bank-status");
+    if (bankStatus) {
+      var bankLabel = sourceStatus(s, "balance_alfa");
+      bankStatus.textContent = bankLabel;
+      bankStatus.parentNode.querySelector(".dot").className = "dot " + (bankLabel === "за сегодня" ? "dot-green" : "dot-amber");
+    }
     var banner = $("#stale-banner");
     if (banner) {
       if (stale && fr.banner) {
@@ -388,8 +400,12 @@
       return '<div class="list-item"><span class="risk-sev ' + esc(r.severity) + '"></span><div class="li-body"><div class="li-title">' + esc(r.title) + '</div><div class="li-detail">' + esc(r.detail) + '</div></div><div class="li-amount">' + compact(r.amount) + "</div></div>";
     }).join("");
 
+    function currentSource(src) {
+      return src.status === "live" && sourceStatus(s, "context_" + (src.id || src.name)) === "за сегодня";
+    }
     var sources = (s.sources || []).map(function (src) {
-      return '<span class="badge ' + (src.status === "live" ? "badge-green" : src.status === "partial" ? "badge-amber" : "badge-red") + '"><span class="dot ' + statusDot(src.status) + '"></span>' + esc(src.name) + "</span>";
+      var status = src.status === "live" && !currentSource(src) ? "partial" : src.status;
+      return '<span class="badge ' + (status === "live" ? "badge-green" : status === "partial" ? "badge-amber" : "badge-red") + '"><span class="dot ' + statusDot(status) + '"></span>' + esc(src.name) + "</span>";
     }).join(" ");
 
     $("#view").innerHTML =
@@ -399,8 +415,8 @@
       '<div class="grid" style="margin-top:14px">' +
         '<article class="card span-7"><div class="card-head"><div><span class="kicker">Данные</span><h3 style="font-size:19px">На дату и время</h3></div><span class="badge badge-green">снимок</span></div>' +
           '<div class="recon">' +
-            '<div class="recon-row"><span>ОСВ · Эврика</span><span></span><span class="v">' + (s.meta.synced_at ? dateTimeFull(s.meta.synced_at) : "—") + '</span><span class="d">live</span></div>' +
-            '<div class="recon-row"><span>Выписка банка</span><span></span><span class="v">' + (bankOps.synced_at ? dateTimeFull(bankOps.synced_at) : "—") + '</span><span class="d">' + (bankOps.synced_at ? "live" : "нет") + '</span></div>' +
+            '<div class="recon-row"><span>ОСВ · Эврика</span><span></span><span class="v">' + (s.meta.synced_at ? dateTimeFull(s.meta.synced_at) : "—") + '</span><span class="d">' + sourceStatus(s, "osv") + '</span></div>' +
+            '<div class="recon-row"><span>Выписка банка</span><span></span><span class="v">' + (bankOps.synced_at ? dateTimeFull(bankOps.synced_at) : "—") + '</span><span class="d">' + sourceStatus(s, "bank_operations") + '</span></div>' +
             '<div class="recon-row"><span>Остаток банка</span><span></span><span class="v">' + (mb.known ? dateShort(mb.as_of) : "—") + '</span><span class="d">' + (mb.known ? (mb.stale ? "устарел · " + esc(mb.age_text || "") : "актуально") : "нет данных") + '</span></div>' +
             '<div class="recon-row"><span>ЕНС</span><span></span><span class="v">' + (ens.sent_at ? dateTimeFull(ens.sent_at) : "—") + '</span><span class="d" title="Это отметка о согласии на автосверку, а не статус обмена с ФНС">ждём сверку</span></div>' +
             '<div class="recon-row"><span>Документы</span><span></span><span class="v">' + (docs.synced_at ? dateTimeFull(docs.synced_at) : "—") + '</span><span class="d">Google Диск</span></div>' +
@@ -412,7 +428,7 @@
       "</div>" +
       '<div class="grid" style="margin-top:14px">' +
         '<article class="card span-7"><div class="card-head"><div><span class="kicker">Топ-риски</span><h3 style="font-size:19px">Что требует решения</h3></div><a class="btn btn-sm" href="#/chat">Спросить AI</a></div><div class="list">' + riskHtml + "</div></article>" +
-        '<article class="card span-5"><div class="card-head"><div><span class="kicker">Источники</span><h3 style="font-size:19px">Контур live</h3></div><span class="badge badge-green">' + (s.sources || []).filter(function (x) { return x.status === "live"; }).length + " live</span></div>" +
+        '<article class="card span-5"><div class="card-head"><div><span class="kicker">Источники</span><h3 style="font-size:19px">Сервисы Контура</h3></div><span class="badge badge-green">' + (s.sources || []).filter(currentSource).length + " за сегодня</span></div>" +
           '<div style="display:flex;flex-wrap:wrap;gap:6px">' + sources + "</div>" +
           '<p class="card-note">Синхронизация: ' + esc(s.meta.synced_at ? dateTime(s.meta.synced_at) : "—") + '. ВТБ и автосверка ЕНС — ограничения, см. «Деньги» и «Налоги».</p>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><a class="btn btn-primary" href="#/chat">Открыть чат</a><a class="btn" href="#/ledger">Смотреть ОСВ</a></div></article>' +

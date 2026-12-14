@@ -1,11 +1,13 @@
 /* Service worker: оболочка приложения. Статика — сеть с fallback в кэш, API — только сеть. */
-const CACHE = "fin-resultat-v47-20261204b";
+const CACHE = "fin-resultat-20261213-ai-org-devices";
 const SHELL = [
   "/",
   "/login",
-  "/static/styles.css?v=20261201-4",
-  "/static/app.js?v=20261201-4",
-  "/static/login.js?v=20261201-4",
+  "/static/styles.css?v=20261207-accounts",
+  "/static/ai-org.css?v=20261213-ai-org",
+  "/static/ai-org.js?v=20261213-ai-org",
+  "/static/app.js?v=20261213-ai-org-devices",
+  "/static/login.js?v=20261213-devices",
   "/static/manifest.webmanifest",
   "/static/icons/icon-192.png",
   "/static/icons/icon-512.png",

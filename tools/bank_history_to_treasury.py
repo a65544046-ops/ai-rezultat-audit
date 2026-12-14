@@ -21,7 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SSH_KEY = os.path.expanduser("<SSH_KEY>")
-SSH_HOST = "root@<SERVER_IP>"
+SSH_HOST = "root@"<SERVER_IP>""
 
 RULE_MAP = [
     (r"налог|енп|ндфл|взнос|фнс|казначейств", "АУП", "ЕНП"),

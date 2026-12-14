@@ -9,7 +9,7 @@ import smtplib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-ROOT = Path("<PROJECT_DIR>/")
+ROOT = Path("<PROJECT_DIR>/ ")
 CSV = ROOT / "Продажи" / "ЦЕЛИ-СТРОЙ.csv"
 OUT = ROOT / "Продажи" / "ЛПР.csv"
 CREDS = Path(os.path.expanduser("~/Documents/deepseek-harness/default-workspace/mail/.creds.json"))

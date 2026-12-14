@@ -12,7 +12,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Результат">
-<link rel="stylesheet" href="/static/styles.css?v=20261204-2">
+<link rel="stylesheet" href="/static/styles.css?v=20261207-accounts">
+<link rel="stylesheet" href="/static/ai-org.css?v=20261213-ai-org">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -52,21 +53,25 @@
       <span class="brand-mark">Р</span>
       <span class="brand-text"><strong>ООО «Результат»</strong><small>финансы · Контур</small></span>
     </a>
+    <input class="section-search" id="section-search" type="search" aria-label="Найти раздел" placeholder="Найти раздел" aria-controls="main-nav">
     <nav class="nav" id="main-nav" aria-label="Разделы">
       <a href="#/pulse" data-page="pulse"><svg class="icon"><use href="#i-pulse"/></svg> Пульс</a>
       <a href="#/ledger" data-page="ledger"><svg class="icon"><use href="#i-ledger"/></svg> Учёт · ОСВ</a>
+      <a href="#/evrika" data-page="evrika" class="hidden"><svg class="icon"><use href="#i-ledger"/></svg> Учёт в Эврике</a>
+      <a href="#/mail" data-page="mail" class="hidden"><svg class="icon"><use href="#i-docs"/></svg> Почта</a>
       <a href="#/money" data-page="money"><svg class="icon"><use href="#i-bank"/></svg> Деньги</a>
       <a href="#/reports" data-page="reports"><svg class="icon"><use href="#i-ledger"/></svg> Отчёты</a>
-      <a href="#/management" data-page="management"><svg class="icon"><use href="#i-refresh"/></svg> Управленка</a>
+      <a href="#/opu" data-page="opu"><svg class="icon"><use href="#i-ledger"/></svg> ОПУ</a>
+      <a href="#/odds" data-page="odds"><svg class="icon"><use href="#i-bank"/></svg> ОДДС</a>
       <a href="#/treasury" data-page="treasury"><svg class="icon"><use href="#i-treasury"/></svg> Казначейство</a>
       <a href="#/autopilot" data-page="autopilot"><svg class="icon"><use href="#i-refresh"/></svg> Автопилот</a>
       <a href="#/shifts" data-page="shifts"><svg class="icon"><use href="#i-clock"/></svg> Смены</a>
       <a href="#/taxes" data-page="taxes"><svg class="icon"><use href="#i-tax"/></svg> Налоги</a>
       <a href="#/acts" data-page="acts"><svg class="icon"><use href="#i-acts"/></svg> Акты сверки <span class="nav-badge" id="acts-badge">2</span></a>
       <a href="#/data" data-page="data"><svg class="icon"><use href="#i-ledger"/></svg> Данные</a>
-      <a href="#/marketing" data-page="marketing"><svg class="icon"><use href="#i-reports"/></svg> Маркетинг</a>
+      <a href="#/marketing" data-page="marketing"><svg class="icon"><use href="#i-pulse"/></svg> Маркетинг</a>
       <a href="#/sales" data-page="sales"><svg class="icon"><use href="#i-treasury"/></svg> Продажи</a>
-      <a href="#/agents" data-page="agents"><svg class="icon"><use href="#i-users"/></svg> Агенты</a>
+      <a href="#/agents" data-page="agents"><svg class="icon"><use href="#i-team"/></svg> Агенты</a>
       <a href="#/growth" data-page="growth"><svg class="icon"><use href="#i-refresh"/></svg> Развитие</a>
       <a href="#/processes" data-page="processes"><svg class="icon"><use href="#i-refresh"/></svg> Процессы</a>
       <a href="#/documents" data-page="documents"><svg class="icon"><use href="#i-docs"/></svg> Документы</a>
@@ -76,7 +81,7 @@
     <div class="side-spacer"></div>
     <div class="side-status" id="side-status">
       <div class="status-row"><span><span class="dot dot-green"></span> Эврика · ОСВ</span><b class="faint" id="ss-osv">—</b></div>
-      <div class="status-row"><span><span class="dot dot-green"></span> Альфа-Банк</span><b class="faint">live</b></div>
+      <div class="status-row"><span><span class="dot dot-amber"></span> Альфа-Банк</span><b class="faint" id="side-bank-status">—</b></div>
       <div class="status-row"><span><span class="dot dot-amber"></span> ЕНС</span><b class="faint">частично</b></div>
     </div>
     <div class="side-foot">Данные Контура. Только чтение.<br>Подписание и отправка не выполняются.</div>
@@ -104,6 +109,7 @@
             <button type="button" id="menu-install"><svg class="icon"><use href="#i-install"/></svg> Установить приложение</button>
             <button type="button" id="menu-theme"><svg class="icon"><use href="#i-sun"/></svg> Сменить тему</button>
             <div class="sep"></div>
+            <button type="button" id="menu-devices"><svg class="icon"><use href="#i-key"/></svg> Мои устройства</button>
             <button type="button" id="menu-logout"><svg class="icon"><use href="#i-logout"/></svg> Выйти</button>
           </div>
         </div>
@@ -129,6 +135,7 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <noscript><div style="padding:24px;color:#fff">Для работы приложения включите JavaScript.</div></noscript>
-<script src="/static/app.js?v=20261204-2" defer></script>
+<script src="/static/ai-org.js?v=20261213-ai-org" defer></script>
+<script src="/static/app.js?v=20261213-ai-org-devices" defer></script>
 </body>
 </html>

@@ -586,10 +586,11 @@ def ingest_payment_request(item: dict[str, Any]) -> tuple[str, Optional[dict[str
     existing = get_payment_request_by_note(note)
     with db() as conn:
         if existing:
-            sets = ",".join(k + "=?" for k in PAYMENT_FIELDS) + ",status=?,paid_at=?,paid_amount=?,pay_status=?,updated_at=?"
+            fields = [k for k in PAYMENT_FIELDS if k != "invoice_url" or values[k]]
+            sets = ",".join(k + "=?" for k in fields) + ",status=?,paid_at=?,paid_amount=?,pay_status=?,updated_at=?"
             conn.execute(
                 "UPDATE payment_requests SET " + sets + " WHERE id=?",
-                tuple(values[k] for k in PAYMENT_FIELDS) + (status, paid_at, paid_amount, pay_status, now, existing["id"]),
+                tuple(values[k] for k in fields) + (status, paid_at, paid_amount, pay_status, now, existing["id"]),
             )
             row = conn.execute("SELECT * FROM payment_requests WHERE id=?", (existing["id"],)).fetchone()
             return "updated", _payment(row)
@@ -639,13 +640,18 @@ def enqueue_payment(request_id: int, user_id: int) -> Optional[dict[str, Any]]:
     """
     now = utc_now()
     with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            "SELECT p.register_id, r.status AS reg_status FROM payment_requests p "
+            "SELECT p.register_id, p.pay_status, r.status AS reg_status FROM payment_requests p "
             "LEFT JOIN payment_registers r ON r.id=p.register_id WHERE p.id=?",
             (request_id,),
         ).fetchone()
         if not row:
             return None
+        if conn.execute("SELECT 1 FROM alfa_orders WHERE request_id=?", (request_id,)).fetchone():
+            raise ValueError("Заявка уже передана в Альфа API. Проверьте статус поручения")
+        if row["pay_status"] in ("queued", "in_progress", "paid"):
+            raise ValueError("Заявка уже передана на оплату")
         if row["register_id"] and row["reg_status"] not in ("approved", "paid"):
             raise ValueError("Реестр не согласован — оплата невозможна")
         cur = conn.execute(

@@ -1722,7 +1722,7 @@ class Bot:
             self.send(chat_id,
                       "📬 Почта не подключена.\n\n"
                       "В <code>.env</code>:\n"
-                      "<code>MAIL_USER=<MAIL_ACCOUNT></code>\n"
+                      "<code>MAIL_USER="<MAIL_ACCOUNT>"</code>\n"
                       "<code>MAIL_PASSWORD=пароль-приложения</code>\n\n"
                       "Пароль создаётся в Mail.ru: Настройки → Безопасность → "
                       "Пароли для внешних приложений → IMAP. В чат его не отправляйте.",

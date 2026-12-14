@@ -110,7 +110,7 @@ class FakeTG:
 
 def make_invoice(**overrides) -> dict:
     row = {
-        "id": 6, "chat_id": <GROUP_CHAT_ID>, "thread_id": 5, "message_id": 1,
+        "id": 6, "chat_id": "<GROUP_CHAT_ID>", "thread_id": 5, "message_id": 1,
         "supplier": None, "inn": None, "kpp": None, "doc_no": None, "doc_date": None,
         "amount": 0.0, "vat_rate": None, "vat_amount": None, "subject": None,
         "project": "", "article": "", "status": "pending", "payer_ok": 1,
@@ -325,7 +325,7 @@ def test_followup_messages() -> None:
     invoice = make_invoice(subject="Щёточные диски", project="", article="")
     store = FakeStore([invoice])
     bot = make_bot(store)
-    message = {"chat": {"id": <GROUP_CHAT_ID>, "type": "supergroup"}, "message_id": 500,
+    message = {"chat": {"id": "<GROUP_CHAT_ID>", "type": "supergroup"}, "message_id": 500,
                "from": {"id": 1, "first_name": "Елена"}}
 
     check("«Статья ремонт и то» принята",

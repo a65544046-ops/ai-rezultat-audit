@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from pathlib import Path
 
-ROOT = Path("<PROJECT_DIR>/")
+ROOT = Path("<PROJECT_DIR>/ ")
 CSV = ROOT / "Продажи" / "ЦЕЛИ-СТРОЙ.csv"
 OUT = ROOT / "Продажи" / "ОТВЕТЫ.md"
 STOP = ROOT / "Продажи" / "СТОП-ЛИСТ.txt"

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import fcntl
+import http.client
+import logging
 import base64
 import hashlib
 import hmac
@@ -10,6 +14,9 @@ import os
 import shutil
 import subprocess
 import sys
+import time
+import tempfile
+import uuid
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -21,20 +28,82 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field
 
-from . import autopay, chat, config, data, db, security, shifts, treasury
+from . import management_reports, alfa_payments, autopay, chat, config, data, db, security, shifts, treasury
 
 APP_DIR = config.APP_DIR
 STATIC = config.STATIC_DIR
 
 
+def refresh_one_alfa_status():
+    """Reserve one due order across workers and ask the bank for its existing receipt."""
+    if not alfa_payments.configured():
+        return False
+    now = int(time.time())
+    with db.db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("""
+            SELECT a.request_id FROM alfa_orders a
+            LEFT JOIN alfa_status_schedule s ON s.request_id=a.request_id
+            WHERE a.state NOT IN ('IMPLEMENTED','DELETED','REFUSEDBYBANK','REQUISITEERROR')
+              AND COALESCE(s.next_check,0)<=?
+            ORDER BY COALESCE(s.next_check,0), a.request_id LIMIT 1
+        """, (now,)).fetchone()
+        if row is None:
+            return False
+        request_id = row["request_id"]
+        conn.execute("""INSERT INTO alfa_status_schedule(request_id,next_check) VALUES (?,?)
+            ON CONFLICT(request_id) DO UPDATE SET next_check=excluded.next_check""",
+            (request_id, now + 300))
+    try:
+        alfa_payments.process(request_id, False)
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        logging.getLogger(__name__).warning("Alfa receipt lookup for request %s failed (%s)",
+                                           request_id, type(exc).__name__)
+    return True
+
+
+async def poll_alfa_statuses():
+    while True:
+        try:
+            processed = await asyncio.to_thread(refresh_one_alfa_status)
+        except Exception:
+            logging.getLogger(__name__).exception("Alfa receipt polling interrupted")
+            processed = False
+        await asyncio.sleep(1 if processed else 30)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_db()
+    with db.db() as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS finance_refresh (
+            slot INTEGER PRIMARY KEY CHECK (slot = 1), job TEXT NOT NULL, state TEXT NOT NULL,
+            lease TEXT, deadline INTEGER NOT NULL DEFAULT 0, files TEXT NOT NULL DEFAULT '[]'
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS mail_tasks (
+            id INTEGER PRIMARY KEY, owner INTEGER NOT NULL REFERENCES users(id), request_id TEXT NOT NULL,
+            url TEXT NOT NULL, subject TEXT NOT NULL, sender TEXT NOT NULL, instruction TEXT NOT NULL,
+            state TEXT NOT NULL DEFAULT 'queued', result TEXT, lease TEXT, deadline INTEGER DEFAULT 0,
+            UNIQUE(owner,request_id))""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS alfa_orders (request_id INTEGER PRIMARY KEY REFERENCES payment_requests(id),
+            payload TEXT NOT NULL,state TEXT NOT NULL,checked_at TEXT)""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS alfa_status_schedule (
+            request_id INTEGER PRIMARY KEY REFERENCES alfa_orders(request_id) ON DELETE CASCADE,
+            next_check INTEGER NOT NULL)""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS treasury_attachments (
+            request_id INTEGER NOT NULL REFERENCES payment_requests(id) ON DELETE CASCADE,
+            digest TEXT NOT NULL, filename TEXT NOT NULL, extension TEXT NOT NULL,
+            PRIMARY KEY(request_id,digest))""")
     db.cleanup_sessions()
     shifts.ensure_schema()
     autopay.seed()
     autopay.start_worker()
-    yield
+    poller = asyncio.create_task(poll_alfa_statuses())
+    try:
+        yield
+    finally:
+        poller.cancel()
+        await asyncio.gather(poller, return_exceptions=True)
 
 
 class BodyTooLarge(Exception):
@@ -154,7 +223,11 @@ app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 
 
 # ---------- схемы ----------
+TRUSTED_HOURS = 7 * 24
+
+
 class LoginIn(BaseModel):
+    trusted_device: bool = False
     email: str = Field(min_length=3, max_length=160)
     password: str = Field(min_length=1, max_length=200)
 
@@ -304,6 +377,19 @@ class RegisterDecideIn(BaseModel):
 
 
 # ---------- auth helpers ----------
+def read_access(request: Request) -> dict:
+    """Доступ на чтение: сессия пользователя ИЛИ заголовок X-Read-Token / X-Write-Token."""
+    supplied = request.headers.get("x-read-token", "")
+    if config.READ_TOKEN and supplied and hmac.compare_digest(supplied, config.READ_TOKEN):
+        return {"id": 0, "name": "read-token", "email": "read-only@token", "role": "viewer"}
+    write = request.headers.get("x-write-token", "")
+    if config.WRITE_TOKEN and write and hmac.compare_digest(write, config.WRITE_TOKEN):
+        service = db.get_user_by_email("<EMAIL>")
+        if service:
+            return service
+    return current_user(request)
+
+
 def current_user(request: Request) -> dict:
     token = request.cookies.get(config.SESSION_COOKIE)
     if not token:
@@ -316,6 +402,8 @@ def current_user(request: Request) -> dict:
         "/api/me", "/api/change-password", "/api/logout", "/api/shifts/options",
     }:
         raise HTTPException(status_code=403, detail="Сначала смените пароль")
+    if path == "/api/me/sessions" or (request.method == "DELETE" and path.startswith("/api/me/sessions/")):
+        return user
     if user.get("role") == "driver":
         allowed = path in {"/api/me", "/api/change-password", "/api/logout", "/api/screenshot"} or path.startswith("/api/shifts")
         if not allowed:
@@ -343,7 +431,18 @@ def require_close(user: dict = Depends(current_user)) -> dict:
     return user
 
 
-def require_editor(user: dict = Depends(current_user)) -> dict:
+def write_access(request: Request) -> dict:
+    """Доступ на редактирование: сессия пользователя ИЛИ заголовок X-Write-Token."""
+    supplied = request.headers.get("x-write-token", "")
+    if config.WRITE_TOKEN and supplied and hmac.compare_digest(supplied, config.WRITE_TOKEN):
+        service = db.get_user_by_email("<EMAIL>")
+        if service:
+            return service
+        return {"id": 1, "name": "write-token", "email": "write@token", "role": "accountant"}
+    return current_user(request)
+
+
+def require_editor(user: dict = Depends(write_access)) -> dict:
     if user.get("role") not in {"owner", "accountant"}:
         raise HTTPException(status_code=403, detail="Недостаточно прав")
     return user
@@ -361,8 +460,12 @@ def _treasury_date(value: str, default: str = "") -> str:
 
 def csrf_guard(request: Request) -> None:
     token = request.headers.get("x-csrf-token", "")
-    if not security.csrf_ok(request, token):
-        raise HTTPException(status_code=403, detail="CSRF token missing or invalid")
+    if security.csrf_ok(request, token):
+        return
+    supplied = request.headers.get("x-write-token", "")
+    if config.WRITE_TOKEN and supplied and hmac.compare_digest(supplied, config.WRITE_TOKEN):
+        return
+    raise HTTPException(status_code=403, detail="CSRF token missing or invalid")
 
 
 def ingest_guard(request: Request) -> None:
@@ -374,14 +477,14 @@ def ingest_guard(request: Request) -> None:
         raise HTTPException(status_code=401, detail="Неверный ingest-токен")
 
 
-def set_session(response, token: str) -> None:
+def set_session(response, token: str, hours: int) -> None:
     response.set_cookie(
         config.SESSION_COOKIE,
         token,
-        max_age=config.SESSION_HOURS * 3600,
+        max_age=hours * 3600,
         httponly=True,
         samesite="lax",
-        secure=config.COOKIE_SECURE,
+        secure=config.COOKIE_SECURE or hours == TRUSTED_HOURS,
         path="/",
     )
 
@@ -487,13 +590,51 @@ def login(body: LoginIn, request: Request):
         raise HTTPException(status_code=401, detail="Неверный email или пароль")
     security.reset_login_failures(ip, email)
     token = security.new_token()
-    db.create_session(user["id"], security.token_hash(token), config.SESSION_HOURS, ip, request.headers.get("user-agent", ""))
+    trusted = body.trusted_device and not user.get("must_change")
+    hours = TRUSTED_HOURS if trusted else config.SESSION_HOURS
+    db.create_session(user["id"], security.token_hash(token), hours, ip, request.headers.get("user-agent", ""))
     csrf = security.new_token()
     db.audit(user["id"], "login", {"email": email}, ip)
     response = JSONResponse({"user": public_user(user)})
-    set_session(response, token)
+    set_session(response, token, hours)
     security.set_csrf_cookie(response, csrf, config.COOKIE_SECURE)
     return response
+
+
+def device_id(digest: str) -> str:
+    return hashlib.sha256(("device:" + digest).encode()).hexdigest()
+
+
+def active_devices(user_id: int):
+    with db.db() as conn:
+        return conn.execute(
+            "SELECT token_hash, user_agent, created_at, expires_at FROM sessions "
+            "WHERE user_id = ? AND expires_at > ? ORDER BY created_at DESC",
+            (user_id, time.time()),
+        ).fetchall()
+
+
+@app.get("/api/me/sessions")
+def list_devices(request: Request, user: dict = Depends(current_user)):
+    current = security.token_hash(request.cookies[config.SESSION_COOKIE])
+    return JSONResponse({"devices": [
+        {"id": device_id(row["token_hash"]), "current": row["token_hash"] == current,
+         "agent": row["user_agent"], "created": row["created_at"], "expires": row["expires_at"]}
+        for row in active_devices(user["id"])
+    ]}, headers={"Cache-Control": "no-store"})
+
+
+@app.delete("/api/me/sessions/{identifier}")
+def revoke_device(identifier: str, request: Request, user: dict = Depends(current_user)):
+    csrf_guard(request)
+    current = security.token_hash(request.cookies[config.SESSION_COOKIE])
+    for row in active_devices(user["id"]):
+        digest = row["token_hash"]
+        if device_id(digest) == identifier and digest != current:
+            db.delete_session(digest)
+            db.audit(user["id"], "device_logout", None, security.client_ip(request))
+            return {"ok": True}
+    raise HTTPException(status_code=404, detail="Другой активный сеанс не найден")
 
 
 @app.post("/api/logout")
@@ -518,6 +659,7 @@ def me(request: Request, user: dict = Depends(current_user)):
         "ai_enabled": bool(config.AI_API_KEY),
         "ai_model": config.AI_MODEL if config.AI_API_KEY else None,
         "sync_enabled": bool(config.COLLECTORS_ENABLED),
+        "remote_sync_enabled": remote_refresh_enabled(),
         "version": config.APP_VERSION,
     }
     response = JSONResponse(payload)
@@ -549,23 +691,166 @@ def change_password(body: ChangePasswordIn, request: Request, user: dict = Depen
 
 
 # ---------- данные ----------
+@app.get("/api/management/reports/{kind}")
+def financial_report(kind: str, start: str = "", end: str = "", machine: str = "all", user: dict = Depends(read_access)):
+    if user.get("role") not in {"owner","accountant"}:
+        raise HTTPException(status_code=403)
+    book = data.read_json(config.DATA_DIR / "management-reports.json", {}) or {}
+    if not book:
+        raise HTTPException(status_code=503, detail="Ожидается загрузка регистров")
+    if kind not in {"opu","odds"}:
+        raise HTTPException(status_code=404)
+    default = max(book["months"]) if kind == "opu" else datetime.now(timezone.utc).astimezone(management_reports.MSK).date().isoformat()[:7]
+    first = start or default+"-01"
+    try:
+        requested = date.fromisoformat(first)
+        last = end or (requested.replace(day=management_reports.calendar.monthrange(requested.year,requested.month)[1]).isoformat()
+                       if kind=="opu" else datetime.now(management_reports.MSK).date().isoformat())
+        if kind=="opu":
+            result=management_reports.opu(book,first,last,machine)
+            result.update(budget=management_reports.budget(book), machines=book["machines"])
+            journal=book.get("journal") or {}
+            if machine=="all" and first<=(journal.get("through") or "") and last>="2026-01-01":
+                values=[v for day,v in journal["days"].items() if first<=day<=last]
+                result["company"]={k:sum(v[k] for v in values)/100 for k in ("sales","vat","production","office","other")}
+                result["company"]["through"]=min(last,journal["through"])
+        else:
+            result=management_reports.cash(book,first,last)
+            result["current_bank"]=data.direct_balances(data.read_json(config.DATA_DIR/"direct_bank.json",{}) or {},datetime.now(timezone.utc))
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc))
+    return JSONResponse(dict(period_from=first,period_to=last,**result),headers={"Cache-Control":"private, no-store"})
+
+
+@app.get("/api/management/fleet")
+def management_fleet(user: dict = Depends(current_user)):
+    if user.get("role") not in {"owner", "accountant"}:
+        raise HTTPException(status_code=403, detail="Раздел доступен владельцу и бухгалтеру")
+    periods = data.read_json(config.DATA_DIR / "fleet.json", {}) or {}
+    with db.db() as conn:
+        rows = conn.execute("""SELECT substr(work_date,1,7) AS month, project, object, status,
+            sum(hours) AS hours, sum(amount) AS pay FROM shifts WHERE status IN ('submitted','approved')
+            GROUP BY month,project,object,status ORDER BY month DESC,project,object""").fetchall()
+    return JSONResponse(dict(periods=periods, shifts=[dict(row) for row in rows],
+                             machines=[dict(code=p["code"],name=p["machine"]) for p in shifts.PROJECTS if p["kind"]=="machine"]),
+                        headers={"Cache-Control": "private, no-store"})
+
+
 @app.get("/api/management")
-def management_snapshot(user: dict = Depends(current_user)):
+def management_snapshot(user: dict = Depends(read_access)):
     """Сводный управленческий снимок: P&L, ДДС, баланс-каркас, бюджет, scorecard."""
     path = config.APP_DIR / "data" / "management.json" if hasattr(config, "APP_DIR") else __import__("pathlib").Path(__file__).resolve().parent / "data" / "management.json"
     try:
-        return __import__("json").loads(path.read_text(encoding="utf-8"))
+        report = json.loads(path.read_text(encoding="utf-8"))
+        bank = data.direct_balances(data.read_json(config.DATA_DIR / "direct_bank.json", {}) or {}, datetime.now(timezone.utc))
+        report["current_bank"] = bank
+        report["dds"]["cash"] = bank["amount"]
+        return JSONResponse(report, headers={"Cache-Control":"private, no-store"})
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Управленческий снимок не найден")
 
 
 @app.get("/api/snapshot")
-def snapshot(user: dict = Depends(current_user)):
+def snapshot(user: dict = Depends(read_access)):
     return data.build_snapshot()
 
 
+@app.get("/api/mailbox")
+def mailbox(user: dict = Depends(require_owner)):
+    result = data.read_json(config.DATA_DIR / "mailbox.json", None)
+    if not result:
+        raise HTTPException(status_code=404, detail="Первый снимок почты ещё не получен")
+    return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
+
+
+class MailTaskIn(BaseModel):
+    url: str = Field(max_length=1200)
+    instruction: str = Field(min_length=1, max_length=2500)
+    request_id: uuid.UUID
+
+
+class MailResultIn(BaseModel):
+    id: int
+    lease: uuid.UUID
+    result: str = Field(min_length=1, max_length=16000)
+
+
+@app.post("/api/mailbox/tasks")
+def create_mail_task(body: MailTaskIn, request: Request, user: dict = Depends(require_owner)):
+    csrf_guard(request)
+    instruction = body.instruction.strip()
+    if not instruction:
+        raise HTTPException(status_code=422, detail="Введите задание")
+    key = str(body.request_id)
+    with db.db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute("SELECT id,url,instruction FROM mail_tasks WHERE owner=? AND request_id=?",
+                                (user["id"], key)).fetchone()
+        if existing:
+            if existing["url"] != body.url or existing["instruction"] != instruction:
+                raise HTTPException(status_code=409, detail="Идентификатор задания уже использован")
+            return {"id": existing["id"]}
+        box = data.read_json(config.DATA_DIR / "mailbox.json", {}) or {}
+        item = next((r for r in box.get("items", []) if r["url"] == body.url), None)
+        if not item or not body.url.startswith("https://e.mail.ru/inbox/"):
+            raise HTTPException(status_code=404, detail="Письмо отсутствует во входящих")
+        cur = conn.execute("""INSERT INTO mail_tasks(owner,request_id,url,subject,sender,instruction)
+            VALUES (?,?,?,?,?,?)""", (user["id"], key, item["url"], item["subject"], item["sender"], instruction))
+        return {"id": cur.lastrowid}
+
+
+@app.get("/api/mailbox/tasks")
+def mail_tasks(user: dict = Depends(require_owner)):
+    with db.db() as conn:
+        rows = conn.execute("""SELECT id,url,subject,instruction,result,state FROM mail_tasks
+            WHERE owner=? ORDER BY id DESC LIMIT 150""", (user["id"],)).fetchall()
+    return JSONResponse([dict(r) for r in rows], headers={"Cache-Control":"private, no-store"})
+
+
+@app.post("/api/mail-work/claim")
+def claim_mail_task(request: Request):
+    ingest_guard(request)
+    now = int(time.time())
+    with db.db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("""SELECT id,url,subject,sender,instruction FROM mail_tasks
+            WHERE state='queued' OR (state='working' AND deadline<?) ORDER BY id LIMIT 1""", (now,)).fetchone()
+        if not row:
+            return {"task": None}
+        lease = str(uuid.uuid4())
+        conn.execute("UPDATE mail_tasks SET state='working',lease=?,deadline=? WHERE id=?", (lease, now+1800, row["id"]))
+        return {"task": dict(row, lease=lease)}
+
+
+@app.post("/api/mail-work/result")
+def finish_mail_task(body: MailResultIn, request: Request):
+    ingest_guard(request)
+    with db.db() as conn:
+        task = conn.execute("SELECT state,lease,result FROM mail_tasks WHERE id=?", (body.id,)).fetchone()
+        if not task or task["lease"] != str(body.lease):
+            raise HTTPException(status_code=409, detail="Задание передано другому обработчику")
+        if task["state"] == "done" and task["result"] != body.result:
+            raise HTTPException(status_code=409, detail="Результат уже сохранён")
+        conn.execute("UPDATE mail_tasks SET state='done',result=? WHERE id=? AND lease=?",
+                     (body.result, body.id, str(body.lease)))
+    return {"ok": True}
+
+
+@app.get("/api/kontur/{register}")
+def kontur_register(register: str, user: dict = Depends(current_user)):
+    if user.get("role") not in {"owner", "accountant"}:
+        raise HTTPException(status_code=403, detail="Доступно владельцу и бухгалтеру")
+    files = {"sections": "evrika-sections.json"}
+    if register not in files:
+        raise HTTPException(status_code=404, detail="Неизвестный регистр")
+    snapshot = data.read_json(config.DATA_DIR / files[register], None)
+    if not snapshot:
+        raise HTTPException(status_code=404, detail="Первый снимок ещё не получен")
+    return JSONResponse(snapshot, headers={"Cache-Control": "private, no-store"})
+
+
 @app.get("/api/accounts")
-def accounts(user: dict = Depends(current_user)):
+def accounts(user: dict = Depends(read_access)):
     return {"accounts": data.build_snapshot().get("osv", {}).get("accounts", [])}
 
 
@@ -606,8 +891,8 @@ def healthz():
 
 
 INGEST_FILES = {
-    "osv.json", "osv-raw.json", "context.json", "documents.json",
-    "creditors.json", "loans.json", "bank_operations.json",
+    "management-reports.json", "fleet.json", "mailbox.json", "evrika-sections.json", "osv.json", "osv-raw.json", "context.json", "documents.json", "ens_balance.json", "direct_bank.json",
+    "creditors.json", "debtors.json", "loans.json", "bank_operations.json",
 }
 
 
@@ -623,6 +908,45 @@ def ingest(body: IngestIn, request: Request):
     def valid_snapshot(name: str, value: object) -> bool:
         if not isinstance(value, dict):
             return False
+        if name == "management-reports.json":
+            return isinstance(value,dict) and all(k in value for k in ("months","machines","fuel","days","cash","payroll"))
+        if name == "fleet.json":
+            return isinstance(value, dict) and bool(value) and all(isinstance(p, dict)
+                and isinstance(p.get("machines"), dict) and isinstance(p.get("as_of"), str)
+                and all(isinstance(r, dict) and isinstance(r.get("name"), str)
+                        for r in p["machines"].values()) for p in value.values())
+        if name == "mailbox.json":
+            def valid_link(r):
+                return isinstance(r, dict) and isinstance(r.get("url"), str) and r["url"].startswith("https://e.mail.ru/")
+            return (value.get("account") == "<MAIL_ACCOUNT>" and data.parse_ts(value.get("synced_at")) is not None
+                    and isinstance(value.get("folders"), list) and all(valid_link(r) and isinstance(r.get("name"), str) for r in value["folders"])
+                    and isinstance(value.get("items"), list) and len(value["items"]) <= 40 and all(
+                        valid_link(r) and all(isinstance(r.get(k), str) for k in ("sender", "subject", "date"))
+                        and isinstance(r.get("unread"), bool) for r in value["items"]))
+        if name == "evrika-sections.json":
+            if value.get("inn") != config.COMPANY_INN or not data.parse_ts(value.get("synced_at")):
+                return False
+            sections = value.get("sections")
+            return isinstance(sections, list) and bool(sections) and all(
+                isinstance(s, dict) and isinstance(s.get("rows"), list) and isinstance(s.get("notes"), list)
+                and all(isinstance(s.get(k), str) for k in ("name", "group", "url"))
+                and all(isinstance(r, dict) and isinstance(r.get("cells"), list)
+                        and all(isinstance(c, str) for c in r["cells"]) for r in s["rows"])
+                for s in sections)
+        if name == "direct_bank.json":
+            banks = value.get("banks")
+            return (value.get("inn") == config.COMPANY_INN and data.parse_ts(value.get("synced_at")) is not None
+                    and isinstance(banks, dict) and set(banks) == {"alfa", "vtb"}
+                    and all(isinstance(r, dict) and data.parse_ts(r.get("checked_at")) is not None
+                            and (r.get("amount") is None or (type(r["amount"]) in (int, float)
+                                 and abs(r["amount"]) < float("inf") and data.parse_ts(r.get("as_of")) is not None))
+                            for r in banks.values()))
+        if name == "ens_balance.json":
+            as_of = data.parse_ts(value.get("as_of"))
+            return (value.get("inn") == config.COMPANY_INN and as_of is not None
+                    and as_of <= datetime.now(timezone.utc) and data.parse_ts(value.get("synced_at")) is not None
+                    and all(type(value.get(k)) in (float, int) and abs(value[k]) < float("inf")
+                            for k in ("balance", "upcoming", "to_pay", "reserved")))
         if name == "osv.json":
             accounts = value.get("accounts")
             metrics = value.get("metrics")
@@ -631,6 +955,13 @@ def ingest(body: IngestIn, request: Request):
             return isinstance(value.get("items"), list)
         if name == "documents.json":
             return isinstance(value.get("groups"), list)
+        if name == "debtors.json":
+            rows = value.get("items")
+            return isinstance(rows, list) and all(
+                isinstance(row, dict) and isinstance(row.get("name"), str) and row["name"].strip()
+                and type(row.get("debit")) in (int, float) and 0 <= row["debit"] < float("inf")
+                for row in rows
+            )
         if name == "loans.json":
             return isinstance(value.get("lenders"), list)
         return True
@@ -649,19 +980,48 @@ def ingest(body: IngestIn, request: Request):
             raise HTTPException(status_code=413, detail="Слишком большой пакет")
         prepared[name] = raw
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
-    written = []
-    for name, raw in prepared.items():
-        path = config.DATA_DIR / name
-        if path.exists():
-            shutil.copy2(path, path.with_name(path.name + ".bak"))
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        tmp.write_text(raw, encoding="utf-8")
-        try:
-            tmp.chmod(0o600)
-        except OSError:
-            pass
-        os.replace(tmp, path)
-        written.append(name)
+    with (config.DATA_DIR / ".ingest.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if "documents.json" in prepared:
+            old_catalog = data.read_json(config.DATA_DIR/"documents.json", {}) or {}
+            old_date = data.parse_ts(old_catalog.get("synced_at"))
+            new_date = data.parse_ts(body.files["documents.json"].get("synced_at"))
+            if old_date and (not new_date or new_date < old_date):
+                del prepared["documents.json"]
+        if "ens_balance.json" in prepared:
+            old = data.read_json(config.DATA_DIR / "ens_balance.json", {}) or {}
+            if str(old.get("as_of", "")) > body.files["ens_balance.json"]["as_of"]:
+                raise HTTPException(status_code=409, detail="На сервере более свежее сальдо ЕНС")
+        for name in prepared.keys() & {"mailbox.json", "evrika-sections.json", "direct_bank.json", "osv.json", "bank_operations.json", "creditors.json", "debtors.json"}:
+            old = data.read_json(config.DATA_DIR / name, {}) or {}
+            previous = data.parse_ts(old.get("synced_at"))
+            incoming = data.parse_ts(body.files[name].get("synced_at"))
+            if previous and (not incoming or incoming < previous):
+                raise HTTPException(status_code=409, detail="На сервере более свежая выгрузка: " + name)
+        if "evrika-sections.json" in prepared:
+            name = "evrika-sections.json"
+            snapshot = body.files[name]
+            prior = (data.read_json(config.DATA_DIR / name, {}) or {}).get("service_readings", {}).get("ndsplus", {})
+            incoming = snapshot.setdefault("service_readings", {}).setdefault("ndsplus", {})
+            if prior.get("periods") and (not incoming.get("ok") or "periods" not in incoming):
+                incoming["ok"] = False
+                by_period = {p["period"]: p for p in prior["periods"]}
+                by_period.update({p["period"]: p for p in incoming.get("periods", [])})
+                incoming["periods"] = list(by_period.values())
+                prepared[name] = json.dumps(snapshot, ensure_ascii=False)
+        written = []
+        for name, raw in prepared.items():
+            path = config.DATA_DIR / name
+            if path.exists():
+                shutil.copy2(path, path.with_name(path.name + ".bak"))
+            tmp = path.with_suffix(path.suffix + ".tmp")
+            tmp.write_text(raw, encoding="utf-8")
+            try:
+                tmp.chmod(0o600)
+            except OSError:
+                pass
+            os.replace(tmp, path)
+            written.append(name)
     matched = []
     if "bank_operations.json" in written:
         matched = treasury.sync_matches()
@@ -703,9 +1063,104 @@ def screenshots(limit: int = 100, user: dict = Depends(require_owner)):
     return {"items": items[: max(1, min(limit, 500))]}
 
 
+def remote_refresh_enabled() -> bool:
+    return bool(not config.COLLECTORS_ENABLED and config.INGEST_TOKEN
+                and not config.INGEST_TOKEN.startswith("CHANGE_ME"))
+
+
+def enqueue_refresh() -> dict:
+    with db.db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT job, state FROM finance_refresh WHERE slot=1").fetchone()
+        if row and row["state"] in ("queued", "running"):
+            return {"job": row["job"], "state": row["state"]}
+        job = uuid.uuid4().hex
+        conn.execute("INSERT OR REPLACE INTO finance_refresh(slot, job, state) VALUES(1, ?, 'queued')", (job,))
+        return {"job": job, "state": "queued"}
+
+
+@app.get("/api/sync/status/{job}")
+def refresh_status(job: str, user: dict = Depends(require_owner)):
+    with db.db() as conn:
+        row = conn.execute("SELECT state, files FROM finance_refresh WHERE job=?", (job,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Запрос обновления уже заменён новым")
+    return {"state": row["state"], "files": json.loads(row["files"])}
+
+
+@app.post("/api/kontur/due/{mode}")
+def kontur_due(mode: str, request: Request):
+    ingest_guard(request)
+    if mode not in {"office", "standby"}:
+        raise HTTPException(status_code=404)
+    now = datetime.now(timezone.utc)
+    due = []
+    for source, name, hours in (("sections", "evrika-sections.json", 3),):
+        stamp = data.parse_ts((data.read_json(config.DATA_DIR / name, {}) or {}).get("synced_at"))
+        threshold = hours + (1 if mode == "standby" else 0)
+        if not stamp or (now - stamp).total_seconds() >= threshold * 3600:
+            due.append(source)
+    return {"due": due}
+
+
+@app.post("/api/sync/standby")
+def standby_status(request: Request):
+    """Allow the standby collector to fill only gaps left by scheduled office runs."""
+    ingest_guard(request)
+    now = datetime.now(timezone.utc)
+    due = []
+    for name in ("osv.json", "bank_operations.json", "creditors.json", "debtors.json"):
+        item = data.read_json(config.DATA_DIR / name, {}) or {}
+        stamp = data.parse_ts(item.get("synced_at"))
+        if not stamp or not data.is_today(stamp, now) or (now - stamp).total_seconds() >= 1200:
+            due.append(name)
+    return {"due": due}
+
+
+@app.post("/api/sync/claim")
+def claim_refresh(request: Request):
+    ingest_guard(request)
+    with db.db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        now = int(time.time())
+        row = conn.execute("""SELECT job FROM finance_refresh WHERE slot=1
+                            AND (state='queued' OR (state='running' AND deadline<=?))""", (now,)).fetchone()
+        if not row:
+            return {"job": None}
+        lease = uuid.uuid4().hex
+        conn.execute("UPDATE finance_refresh SET state='running', lease=?, deadline=? WHERE slot=1",
+                     (lease, now + 600))
+        return {"job": row["job"], "lease": lease}
+
+
+class RefreshReceipt(BaseModel):
+    job: str = Field(max_length=32)
+    lease: str = Field(max_length=32)
+    files: list[str] = Field(default_factory=list, max_length=5)
+
+
+@app.post("/api/sync/result")
+def finish_refresh(body: RefreshReceipt, request: Request):
+    ingest_guard(request)
+    files = set(body.files)
+    expected = {"osv.json", "bank_operations.json", "creditors.json", "debtors.json", "loans.json"}
+    if not files <= expected:
+        raise HTTPException(status_code=422, detail="Неизвестный источник")
+    status = "complete" if (expected - {"loans.json"}) <= files else ("partial" if files else "failed")
+    with db.db() as conn:
+        updated = conn.execute("""UPDATE finance_refresh SET state=?, files=?, lease=NULL
+                                WHERE slot=1 AND job=? AND lease=? AND state='running'""",
+                               (status, json.dumps(sorted(files)), body.job, body.lease))
+        if not updated.rowcount:
+            raise HTTPException(status_code=409, detail="Устаревшее подтверждение сборщика")
+    return {"state": status}
+
+
 @app.post("/api/sync")
 def sync(request: Request, user: dict = Depends(require_owner)):
     csrf_guard(request)
+    if remote_refresh_enabled():
+        return JSONResponse(enqueue_refresh(), status_code=202)
     if not config.COLLECTORS_ENABLED:
         raise HTTPException(status_code=503, detail="Сборщик данных выключен на этом сервере")
     collectors = [
@@ -944,16 +1399,28 @@ def autopilot_create_occurrence(occ_id: int, request: Request, user: dict = Depe
 
 # ---------- казначейство ----------
 @app.get("/api/treasury")
-def treasury_list(status: Optional[str] = None, user: dict = Depends(current_user)):
+def treasury_list(status: Optional[str] = None, user: dict = Depends(read_access)):
     # GET не меняет данные: автосверка выполняется после sync/ingest.
     matched = []
     items = db.list_payment_requests(status)
+    attachments = {}
+    with db.db() as conn:
+        orders = {r["request_id"]: r for r in conn.execute("SELECT request_id,state,checked_at FROM alfa_orders")}
+        for row in conn.execute("SELECT request_id,digest,filename FROM treasury_attachments ORDER BY rowid"):
+            rid = row["request_id"]
+            attachments.setdefault(rid, []).append(dict(name=row["filename"], url=f"/api/treasury/{rid}/invoice/{row['digest']}"))
+    for item in items:
+        order = orders.get(item["id"])
+        item["alfa_order"] = order["state"] if order else None
+        item["alfa_checked_at"] = order["checked_at"] if order else None
+        item["attachments"] = attachments.get(item["id"], [])
     all_items = db.list_payment_requests()
     projects = sorted({str(x.get("project")) for x in all_items if x.get("project")})
     articles = sorted({str(x.get("expense_article")) for x in all_items if x.get("expense_article")})
     selected = treasury.selected_totals(all_items)
     return {
         "items": items,
+        "alfa_payment_configured": alfa_payments.configured(),
         "summary": treasury.request_stats(all_items),
         "totals": treasury.payment_totals(all_items),
         "selected_count": selected["count"],
@@ -1077,11 +1544,34 @@ def _save_invoice_file(req: dict, upload: UploadFile) -> str:
         raise HTTPException(status_code=413, detail="Файл больше 10 МБ")
     INVOICE_DIR.mkdir(parents=True, exist_ok=True)
     request_id = int(req["id"])
-    target = INVOICE_DIR / ("zrs-%d%s" % (request_id, ext))
-    target.write_bytes(data)
-    url = "/api/treasury/%d/invoice" % request_id
-    db.update_payment_request(request_id, {"invoice_url": url})
+    digest = hashlib.sha256(data).hexdigest()
+    url = f"/api/treasury/{request_id}/invoice/{digest}"
+    with db.db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("INSERT OR IGNORE INTO treasury_attachments VALUES(?,?,?,?)",
+                     (request_id, digest, Path(name).name[:240], ext))
+        ext = conn.execute("SELECT extension FROM treasury_attachments WHERE request_id=? AND digest=?",
+                           (request_id, digest)).fetchone()[0]
+        target = INVOICE_DIR / f"{request_id}-{digest}{ext}"
+        with tempfile.NamedTemporaryFile(dir=INVOICE_DIR, delete=False) as tmp:
+            tmp.write(data)
+        os.replace(tmp.name, target)
+        conn.execute("UPDATE payment_requests SET invoice_url=? WHERE id=? AND coalesce(invoice_url,'')=''",
+                     (url, request_id))
     return url
+
+
+@app.get("/api/treasury/{request_id}/invoice/{digest}")
+def attached_invoice(request_id: int, digest: str, user: dict = Depends(current_user)):
+    if user.get("role") not in {"owner","accountant","viewer"}:
+        raise HTTPException(status_code=403)
+    with db.db() as conn:
+        row = conn.execute("SELECT filename,extension FROM treasury_attachments WHERE request_id=? AND digest=?",
+                           (request_id,digest)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404)
+    return FileResponse(INVOICE_DIR/f"{request_id}-{digest}{row['extension']}", filename=row["filename"],
+                        headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
 
 
 @app.post("/api/treasury/{request_id}/invoice")
@@ -1114,14 +1604,32 @@ def treasury_invoice_upload_machine(request: Request, note: str = Form(...), fil
 @app.get("/api/treasury/{request_id}/invoice")
 def treasury_invoice_download(request_id: int, user: dict = Depends(current_user)):
     """Скачать прикреплённый файл счёта."""
+    if user.get("role") not in {"owner", "accountant", "viewer"}:
+        raise HTTPException(status_code=403)
     existing = db.get_payment_request(request_id)
     if not existing or not existing.get("invoice_url"):
         raise HTTPException(status_code=404, detail="Файл не прикреплён")
+    if existing["invoice_url"].startswith(f"/api/treasury/{request_id}/invoice/"):
+        return attached_invoice(request_id, existing["invoice_url"].rsplit("/",1)[-1],user)
     for ext in ALLOWED_INVOICE_EXT:
         path = INVOICE_DIR / ("zrs-%d%s" % (request_id, ext))
         if path.exists():
             return FileResponse(path, filename="Счёт_З-%04d%s" % (request_id, ext))
     raise HTTPException(status_code=404, detail="Файл не найден")
+
+
+@app.post("/api/treasury/{request_id}/alfa/{action}")
+def alfa_order(request_id: int, action: str, request: Request, user: dict = Depends(require_owner)):
+    csrf_guard(request)
+    if action not in {"draft","status"}:
+        raise HTTPException(status_code=404)
+    try:
+        result = alfa_payments.process(request_id, action == "draft")
+    except (OSError, ValueError) as exc:
+        detail = str(exc) if isinstance(exc, ValueError) else "Нет связи с платёжным API Альфы"
+        raise HTTPException(status_code=409, detail=detail)
+    db.audit(user["id"], "alfa_order_"+action, {"id":request_id,"state":result}, security.client_ip(request))
+    return {"bank_status":result}
 
 
 @app.post("/api/treasury/{request_id}/pay")
@@ -1329,7 +1837,7 @@ def register_create(body: RegisterIn, request: Request, user: dict = Depends(req
 
 
 @app.get("/api/registers")
-def registers_list(status: Optional[str] = None, user: dict = Depends(current_user)):
+def registers_list(status: Optional[str] = None, user: dict = Depends(read_access)):
     return {"items": db.list_payment_registers(status)}
 
 

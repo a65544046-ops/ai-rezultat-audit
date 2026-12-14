@@ -9,7 +9,7 @@ from config import load
 from store import Store
 from tg import Telegram
 
-OWNER = <OWNER_CHAT_ID>
+OWNER = "<OWNER_CHAT_ID>"
 CDP = "http://127.0.0.1:9333"
 HEADERS = os.path.join(BASE, "data", "alfa_headers.json")
 SEEN = os.path.join(BASE, "data", "alfa_seen.json")
@@ -66,7 +66,7 @@ def main():
                 org = (tx.get("accountFrom") or {}).get("organization") or {}
                 amt = amount(doc)
                 match = None
-                for inv in store.open_invoices(<GROUP_CHAT_ID>):
+                for inv in store.open_invoices("<GROUP_CHAT_ID>"):
                     if abs(float(inv["amount"] or 0) - amt) < 0.01:
                         match = inv; break
                 lines = [f"💰 <b>Поступление {doc.get('dateExecute')}</b>",

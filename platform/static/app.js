@@ -18,10 +18,14 @@
 
   var PAGES = {
     pulse: ["Пульс", "живой снимок Контура"],
+    mail: ["Почта", "корпоративный ящик ООО «РЕЗУЛЬТАТ»"],
+    evrika: ["Учёт в Эврике", "основные регистры ООО «РЕЗУЛЬТАТ»"],
     ledger: ["Учёт · ОСВ", "оборотно-сальдовая ведомость"],
     money: ["Деньги", "счета, банк, покрытие"],
     reports: ["Отчёты", "Баланс, ОПУ и ДДС — черновик"],
-    management: ["Управленка", "P&L, ДДС, баланс, бюджет и scorecard"],
+    opu: ["ОПУ", "Отчёт о прибылях и убытках"],
+    odds: ["ОДДС", "Отчёт о движении денежных средств"],
+    management: ["Контроль учёта", "Готовность и сверки"],
     treasury: ["Казначейство", "заявки на оплату и выписка"],
     autopilot: ["Автопилот", "регулярные платежи · безопасный режим"],
     shifts: ["Смены", "часы машинистов · проекты и объекты"],
@@ -95,39 +99,45 @@
                  : '<span class="badge badge-green">актуально</span>');
     var accounts = (b.accounts || []).map(function (x) {
       var confirmed = x.confirmed !== false;
-      var shown = Number(x.amount || 0) > 0 ? rub2(x.amount) : "нет данных";
+      var shown = confirmed && x.amount != null ? rub2(x.amount) : "нет данных";
       return '<span class="badge ' + (confirmed ? "badge-gray" : "badge-amber") + '">' + esc(x.bank || "") + " — " + shown + " на " + esc(dateShort(x.as_of)) + (confirmed ? "" : " · не подтверждён, не в итоге") + "</span>";
     }).join(" ");
     return '<article class="card span-12 money-recon">' +
       '<div class="card-head"><div><span class="kicker">Деньги · два остатка</span><h3 style="font-size:19px">По учёту и по банку</h3></div>' + bBadge + '</div>' +
       '<div class="money-grid">' +
         '<div class="money-cell"><div class="money-label">По учёту (ОСВ, счёт 51)</div><div class="money-value ' + (aKnown ? "" : "muted") + '">' + esc(aAmt) + '</div><div class="money-meta">' + (aKnown ? "источник: " + esc(a.source || "ОСВ · счёт 51") + " · на " + dateTimeFull(a.as_of) : "нет данных ОСВ по счёту 51") + '</div></div>' +
-        '<div class="money-cell"><div class="money-label">По банку (последняя выписка)</div><div class="money-value ' + (!bKnown ? "muted" : (b.stale ? "amber" : "green")) + '">' + esc(bAmt) + '</div><div class="money-meta">' + (!bKnown ? "нет подтверждённого остатка банка — нужна свежая выписка" : "источник: " + esc(b.source || "выписка") + " · на " + dateShort(b.as_of) + (b.stale ? " · возраст " + esc(b.age_text || "") : "") + (b.unconfirmed_total ? " · не подтверждено " + rub2(b.unconfirmed_total) + " (не в итоге)" : "")) + '</div></div>' +
+        '<div class="money-cell"><div class="money-label">По данным банков</div><div class="money-value ' + (!bKnown ? "muted" : (b.stale ? "amber" : "green")) + '">' + esc(bAmt) + '</div><div class="money-meta">' + (!bKnown ? "Ожидается прямое подтверждение обоих банков" : "источник: " + esc(b.source || "выписка") + " · на " + dateShort(b.as_of) + (b.stale ? " · возраст " + esc(b.age_text || "") : "") + (b.unconfirmed_total ? " · не подтверждено " + rub2(b.unconfirmed_total) + " (не в итоге)" : "")) + '</div></div>' +
         '<div class="money-cell"><div class="money-label">Расхождение</div><div class="money-value ' + diffTone + '">' + esc(diffAmt) + '</div><div class="money-meta">' + esc(money.diff_text || "") + '</div></div>' +
       '</div>' +
       (accounts ? '<div class="money-accounts">' + accounts + '</div>' : '') +
       '</article>';
   }
 
+  function sourceStatus(snapshot, id) {
+    var sources = (snapshot.freshness || {}).sources || [];
+    var source = sources.find(function (item) { return item.id === id; });
+    return source && source.known && !source.stale ? "за сегодня" : "нет подтверждения за сегодня";
+  }
+
   function dateShort(s) {
     if (!s) return "—";
     var d = new Date(s);
     if (isNaN(d.getTime())) return "—";
-    return d.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric" });
+    return d.toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", year: "numeric" });
   }
   function dateTime(s) {
     if (!s) return "—";
     var d = new Date(s);
     if (isNaN(d.getTime())) return "—";
-    return d.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" }) + ", " +
-      d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+    return d.toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit" }) + ", " +
+      d.toLocaleTimeString("ru-RU", { timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit" });
   }
   function dateTimeFull(s) {
     if (!s) return "—";
     var d = new Date(s);
     if (isNaN(d.getTime())) return "—";
-    return d.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric" }) + ", " +
-      d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+    return d.toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", year: "numeric" }) + ", " +
+      d.toLocaleTimeString("ru-RU", { timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit" });
   }
   function initials(name) {
     return String(name || "?").trim().split(/\s+/).slice(0, 2).map(function (p) { return p.charAt(0).toUpperCase(); }).join("");
@@ -182,7 +192,7 @@
 
   function applyTheme(theme) {
     document.documentElement.setAttribute("data-theme", theme);
-    try { localStorage.setItem("fin-theme", theme); } catch (e) {}
+    try { localStorage.setItem("fin-theme-studio2", theme); } catch (e) {}
     var btn = $("#menu-theme");
     if (btn) {
       btn.innerHTML = '<svg class="icon"><use href="' + (theme === "light" ? "#i-moon" : "#i-sun") + '"/></svg> ' +
@@ -191,9 +201,9 @@
   }
   function initTheme() {
     var saved = null;
-    try { saved = localStorage.getItem("fin-theme"); } catch (e) {}
+    try { saved = localStorage.getItem("fin-theme-studio2"); } catch (e) {}
     if (saved === "light" || saved === "dark") return applyTheme(saved);
-    applyTheme(window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+    applyTheme("dark");
   }
 
   function openModal(html) {
@@ -225,6 +235,8 @@
     $("#user-name").textContent = u.name.split(" ")[0];
     $("#menu-name").textContent = u.name;
     $("#menu-role").textContent = u.email + " · " + roleLabel(u.role);
+    $$('[data-page="evrika"]').forEach(function (link) { link.classList.toggle("hidden", !["owner", "accountant"].includes(u.role)); });
+    $('[data-page="mail"]').classList.toggle("hidden", u.role !== "owner");
     var team = $("#team-link");
     var menuTeam = $("#menu-team");
     var bottomTeam = $("#bottom-team");
@@ -233,7 +245,7 @@
       if (team) team.classList.remove("hidden");
       if (menuTeam) menuTeam.classList.remove("hidden");
       if (bottomTeam) bottomTeam.classList.remove("hidden");
-      if (sync && state.syncEnabled) sync.classList.remove("hidden");
+      if (sync) sync.classList.toggle("hidden", !(state.syncEnabled || state.remoteSync));
     } else {
       if (team) team.classList.add("hidden");
       if (menuTeam) menuTeam.classList.add("hidden");
@@ -253,13 +265,20 @@
       text.textContent = "нет данных";
       return;
     }
-    var synced = s.meta && s.meta.synced_at;
+    var synced = s.osv && s.osv.synced_at;
     var fr = s.freshness || {};
     var stale = !!fr.stale;
-    pill.className = "live-pill" + (synced && !stale ? "" : " warn");
-    text.textContent = (synced ? ("ОСВ " + dateTimeFull(synced)) : "ОСВ: нет синхронизации") + (stale ? " · данные устарели" : "");
+    var osvStatus = sourceStatus(s, "osv");
+    pill.className = "live-pill" + (synced && osvStatus === "за сегодня" ? "" : " warn");
+    text.textContent = synced ? ("ОСВ " + dateTimeFull(synced) + " МСК · " + osvStatus) : "ОСВ: нет синхронизации";
     var ss = $("#ss-osv");
     if (ss) ss.textContent = synced ? dateTimeFull(synced) : "—";
+    var bankStatus = $("#side-bank-status");
+    if (bankStatus) {
+      var bankLabel = sourceStatus(s, "balance_alfa");
+      bankStatus.textContent = bankLabel;
+      bankStatus.parentNode.querySelector(".dot").className = "dot " + (bankLabel === "за сегодня" ? "dot-green" : "dot-amber");
+    }
     var banner = $("#stale-banner");
     if (banner) {
       if (stale && fr.banner) {
@@ -312,6 +331,8 @@
     setActive(page);
     renderShellTitle(page);
     closeMenus();
+    if (page === "mail") { renderMailbox(); return; }
+    if (page === "evrika") { renderKontur(page); return; }
     if (!state.snapshot && page !== "team" && page !== "treasury" && page !== "autopilot" && page !== "shifts" && page !== "processes") {
       $("#view").innerHTML = '<div class="card"><p class="card-note">Загружаем данные Контура…</p></div>';
       loadSnapshot().then(renderPage);
@@ -321,6 +342,7 @@
     else if (page === "ledger") renderLedger();
     else if (page === "money") renderMoney();
     else if (page === "reports") renderReports();
+    else if (page === "opu" || page === "odds") renderFinancialReport(page);
     else if (page === "management") renderManagement();
     else if (page === "treasury") renderTreasury();
     else if (page === "autopilot") renderAutopilot();
@@ -362,23 +384,20 @@
     var accounts = bank.accounts || [];
     var alfa = accounts.filter(function (x) { return /АЛЬФА/i.test(x.bank || ""); })[0] || {};
     var vtb = accounts.filter(function (x) { return /ВТБ/i.test(x.bank || ""); })[0] || {};
-    var alfaBalance = Number(alfa.balance || 0);
-    var vtbOsv = Math.max(0, Number(m.cash_osv || 0) - alfaBalance);
-    var vtbSub = vtb ? (mb.known ? "ВТБ " + compact(vtb.balance) + " на " + esc(mb.as_of || "") : (vtb.integrated ? "ВТБ " + compact(vtb.balance) : (vtb.statement_available ? "ВТБ " + compact(vtb.balance) + " по выписке" : (vtbOsv > 0.01 ? "ВТБ " + compact(vtbOsv) + " по ОСВ" : "ВТБ — нет данных")))) : "";
     var bankOps = s.bank_operations || {};
-    var ens = s.ens_setup || {};
     var docs = s.documents || {};
     var loans = s.loans || {};
     var meta = "ОСВ: " + (s.meta.synced_at ? dateTimeFull(s.meta.synced_at) : "нет") + "<br>Контур · только чтение";
     var ingestNote = state.syncEnabled
       ? "ОСВ и банк обновляются кнопкой «Синхр.», оплаты — «Проверить оплаты» в Казначействе."
-      : "ОСВ и банк приходят с Mac-сборщика; на этом сервере кнопка синхронизации выключена.";
+      : state.remoteSync ? "Кнопка «Синхр.» запрашивает выгрузку у офисного Mac."
+      : "Приём запросов на обновление не настроен.";
 
     var kpis = [
       { label: "Выручка без НДС", value: rub(m.revenue_net), sub: "с НДС " + compact(m.revenue_gross), foot: "ОСВ · 90.01/90.03", tone: "mint", bar: 100 },
-      { label: "Кредиторка 60", value: rub(m.ap_credit), sub: "чистая " + compact(m.ap_net), foot: "ОСВ · 60 Кт", tone: "red", bar: Math.min(100, (m.ap_credit / Math.max(m.ap_credit, 1)) * 100) },
-      { label: "Дебиторка 62", value: rub(m.ar_debit), sub: "62 Кт " + compact(m.ar_credit) + " — займы " + compact(loans.loans_total || 0), foot: "ОСВ · 62", tone: "amber", bar: 100 },
-      { label: "Деньги · банк", value: mb.known ? rub(mb.amount) : "нет данных", sub: (ma.known !== false ? "по учёту (ОСВ 51) " + compact(ma.amount) : "нет данных ОСВ") + (mb.known ? " · выписка на " + dateShort(mb.as_of) : " · нужна выписка"), foot: mb.known ? (mb.stale ? "выписка устарела · " + (mb.age_text || "") : "последняя выписка") : "банк не подтверждён", tone: mb.known ? (mb.stale ? "amber" : "green") : "amber", bar: 100 }
+      { label: "Кредиторка 60", value: rub(m.ap_credit), sub: "авансы поставщикам " + compact(m.ap_debit), foot: "ОСВ · 60 Кт", tone: "red", bar: Math.min(100, (m.ap_credit / Math.max(m.ap_credit, 1)) * 100) },
+      { label: "Дебиторка 62", value: rub(m.ar_debit), sub: "62 Кт " + compact(m.ar_credit), foot: "ОСВ · 62", tone: "amber", bar: 100 },
+      { label: "Деньги · банк", value: mb.known ? rub(mb.amount) : "нет данных", sub: (ma.known !== false ? "по учёту (ОСВ 51) " + compact(ma.amount) : "нет данных ОСВ") + (mb.known ? " · выписка на " + dateShort(mb.as_of) : " · ожидается ответ банка"), foot: mb.known ? (mb.stale ? "выписка устарела · " + (mb.age_text || "") : "последняя выписка") : "банк не подтверждён", tone: mb.known ? (mb.stale ? "amber" : "green") : "amber", bar: 100 }
     ];
     var kpiHtml = kpis.map(function (k) {
       return '<article class="card kpi span-3"><div class="card-head"><div><span class="kicker">' + esc(k.label) + '</span><div class="kpi-value ' + (k.tone === "red" ? "red" : k.tone === "amber" ? "amber" : k.tone === "green" ? "green" : "") + '">' + esc(k.value) + '</div><div class="kpi-sub">' + esc(k.sub) + '</div><div class="kpi-foot"><span class="dot dot-' + (k.tone === "red" ? "red" : k.tone === "amber" ? "amber" : "green") + '"></span>' + esc(k.foot) + "</div></div></div></article>";
@@ -388,62 +407,155 @@
       return '<div class="list-item"><span class="risk-sev ' + esc(r.severity) + '"></span><div class="li-body"><div class="li-title">' + esc(r.title) + '</div><div class="li-detail">' + esc(r.detail) + '</div></div><div class="li-amount">' + compact(r.amount) + "</div></div>";
     }).join("");
 
+    function currentSource(src) {
+      return src.status === "live" && sourceStatus(s, "context_" + (src.id || src.name)) === "за сегодня";
+    }
+    var confirmedCount = (s.sources || []).filter(currentSource).length;
     var sources = (s.sources || []).map(function (src) {
-      return '<span class="badge ' + (src.status === "live" ? "badge-green" : src.status === "partial" ? "badge-amber" : "badge-red") + '"><span class="dot ' + statusDot(src.status) + '"></span>' + esc(src.name) + "</span>";
+      var status = src.status === "live" && !currentSource(src) ? "partial" : src.status;
+      return '<span title="' + esc(src.detail || "") + '" class="badge ' + (status === "live" ? "badge-green" : status === "partial" ? "badge-amber" : "badge-red") + '"><span class="dot ' + statusDot(status) + '"></span>' + esc(src.name) + "</span>";
     }).join(" ");
 
     $("#view").innerHTML =
       head("Финансовый пульс", "что произошло в учёте и где риск", meta) +
       '<div class="grid">' + kpiHtml + "</div>" +
+      (["owner","accountant"].includes(state.me.role) ? '<article id="fleet-overview" class="card fleet-card"><h3>Выручка по машинам</h3></article>' : '') +
       '<div class="grid" style="margin-top:14px">' + moneyReconCard(money) + "</div>" +
       '<div class="grid" style="margin-top:14px">' +
         '<article class="card span-7"><div class="card-head"><div><span class="kicker">Данные</span><h3 style="font-size:19px">На дату и время</h3></div><span class="badge badge-green">снимок</span></div>' +
           '<div class="recon">' +
-            '<div class="recon-row"><span>ОСВ · Эврика</span><span></span><span class="v">' + (s.meta.synced_at ? dateTimeFull(s.meta.synced_at) : "—") + '</span><span class="d">live</span></div>' +
-            '<div class="recon-row"><span>Выписка банка</span><span></span><span class="v">' + (bankOps.synced_at ? dateTimeFull(bankOps.synced_at) : "—") + '</span><span class="d">' + (bankOps.synced_at ? "live" : "нет") + '</span></div>' +
+            '<div class="recon-row"><span>ОСВ · Эврика</span><span></span><span class="v">' + (s.meta.synced_at ? dateTimeFull(s.meta.synced_at) : "—") + '</span><span class="d">' + sourceStatus(s, "osv") + '</span></div>' +
+            '<div class="recon-row"><span>Выписка банка</span><span></span><span class="v">' + (bankOps.synced_at ? dateTimeFull(bankOps.synced_at) : "—") + '</span><span class="d">' + sourceStatus(s, "bank_operations") + '</span></div>' +
             '<div class="recon-row"><span>Остаток банка</span><span></span><span class="v">' + (mb.known ? dateShort(mb.as_of) : "—") + '</span><span class="d">' + (mb.known ? (mb.stale ? "устарел · " + esc(mb.age_text || "") : "актуально") : "нет данных") + '</span></div>' +
-            '<div class="recon-row"><span>ЕНС</span><span></span><span class="v">' + (ens.sent_at ? dateTimeFull(ens.sent_at) : "—") + '</span><span class="d" title="Это отметка о согласии на автосверку, а не статус обмена с ФНС">ждём сверку</span></div>' +
+            '<div class="recon-row"><span>ЕНС · Экстерн</span><span></span><span class="v">' + (s.ens_balance && s.ens_balance.balance != null ? rub2(s.ens_balance.balance) : "—") + '</span><span class="d">' + dateShort((s.ens_balance || {}).as_of) + '</span></div>' +
             '<div class="recon-row"><span>Документы</span><span></span><span class="v">' + (docs.synced_at ? dateTimeFull(docs.synced_at) : "—") + '</span><span class="d">Google Диск</span></div>' +
           '</div>' +
           '<p class="card-note">Все суммы на этом экране — на указанное время. ' + ingestNote + '</p></article>' +
-        '<article class="card span-5"><div class="card-head"><div><span class="kicker">Что не закрыто</span><h3 style="font-size:19px">Учёт не финальный</h3></div><span class="badge badge-amber">' + (osv.missing_accounts || []).length + " счетов</span></div>" +
+        '<article class="card span-5"><div class="card-head"><div><span class="kicker">Что не закрыто</span><h3 style="font-size:19px">Требует проверки</h3></div><span class="badge badge-amber">' + (osv.warnings || []).length + " замеч.</span></div>" +
           '<div class="list">' + (osv.warnings || []).map(function (w) { return '<div class="list-item"><span class="li-icon"><svg class="icon"><use href="#i-alert"/></svg></span><div class="li-body"><div class="li-title">' + esc(w) + "</div></div></div>"; }).join("") + "</div>" +
-          '<p class="card-note">Нет счетов: <strong>' + esc((osv.missing_accounts || []).join(", ") || "—") + "</strong>.</p></article>" +
+          '<p class="card-note">Без отдельной строки в ОСВ за выбранный период: <strong>' + esc((osv.missing_accounts || []).join(", ") || "—") + "</strong>.</p></article>" +
       "</div>" +
       '<div class="grid" style="margin-top:14px">' +
         '<article class="card span-7"><div class="card-head"><div><span class="kicker">Топ-риски</span><h3 style="font-size:19px">Что требует решения</h3></div><a class="btn btn-sm" href="#/chat">Спросить AI</a></div><div class="list">' + riskHtml + "</div></article>" +
-        '<article class="card span-5"><div class="card-head"><div><span class="kicker">Источники</span><h3 style="font-size:19px">Контур live</h3></div><span class="badge badge-green">' + (s.sources || []).filter(function (x) { return x.status === "live"; }).length + " live</span></div>" +
+        '<article class="card span-5"><div class="card-head"><div><span class="kicker">Источники</span><h3 style="font-size:19px">Источники данных</h3></div><span class="badge ' + (confirmedCount === (s.sources || []).length && confirmedCount ? "badge-green" : "badge-amber") + '">' + confirmedCount + " из " + (s.sources || []).length + " за сегодня</span></div>" +
           '<div style="display:flex;flex-wrap:wrap;gap:6px">' + sources + "</div>" +
-          '<p class="card-note">Синхронизация: ' + esc(s.meta.synced_at ? dateTime(s.meta.synced_at) : "—") + '. ВТБ и автосверка ЕНС — ограничения, см. «Деньги» и «Налоги».</p>' +
+          '<details class="card-note"><summary>Дата и результат по каждому источнику</summary>' +
+          (s.sources || []).map(function (src) {
+            return '<p><strong>' + esc(src.name) + '</strong> · ' + esc(src.detail || "") +
+              '. Проверено: ' + esc(src.last_sync ? dateTimeFull(src.last_sync) + " МСК" : "нет данных") + '</p>';
+          }).join("") + '</details>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><a class="btn btn-primary" href="#/chat">Открыть чат</a><a class="btn" href="#/ledger">Смотреть ОСВ</a></div></article>' +
       "</div>";
+    var overview=$("#fleet-overview");
+    if (overview) api("/api/management/reports/opu").then(d=>{
+      if (!overview.isConnected) return;
+      overview.innerHTML='<div class="card-head"><div><span class="kicker">'+esc(d.period_from)+' — '+esc(d.period_to)+'</span><h3>Выручка парка без НДС</h3></div><a class="btn" href="#/opu">Открыть ОПУ ↗</a></div><div class="big">'+rub2(d.rows.reduce((n,r)=>n+r.revenue,0))+'</div>';
+    }).catch(e=>{if(overview.isConnected)overview.textContent=e.message;});
+
   }
 
   /* ================= LEDGER ================= */
+  function konturLink(url, label) {
+    try {
+      var source = new URL(url);
+      if (source.protocol === "https:") return '<a target="_blank" rel="noopener noreferrer" href="' + esc(source.href) + '">' + esc(label) + '</a>';
+    } catch (_) {}
+    return esc(label);
+  }
+
+  function renderMailbox() {
+    var view = $("#view");
+    if (!state.me || state.me.role !== "owner") { view.textContent = "Почта доступна владельцу"; return; }
+    var shell = '<article class="card"><div class="card-head"><h3>Входящие</h3>' +
+      '<a class="btn" rel="noopener noreferrer" target="_blank" href="https://e.mail.ru/inbox/">Открыть Mail.ru</a></div>';
+    if (!view.querySelector("#mail-content")) view.innerHTML = shell + '<div id="mail-content">Загружаем письма…</div></article>';
+    var target = $("#mail-content");
+    if (target.querySelector("textarea:focus") || target.querySelector("textarea")?.value) return;
+    Promise.all([api("/api/mailbox"),api("/api/mailbox/tasks")]).then(function ([d,tasks]) {
+      if (!target.isConnected || target.querySelector("textarea:focus") || target.querySelector("textarea")?.value) return;
+      var folders=d.folders.map(f=>konturLink(f.url,f.name)).join(" · ");
+      function draw(){
+        var selected=d.items.find(r=>r.url===state.mailUrl);
+        function history(t){
+          return '<article class="mail-result"><strong>'+esc(t.instruction)+'</strong><p>'+
+            (t.result ? esc(t.result) : t.state==="working" ? "В работе" : "В очереди")+'</p></article>';
+        }
+        target.innerHTML='<p class="card-note">'+esc(d.account)+' · '+esc(dateTimeFull(d.synced_at))+' МСК</p>'+
+          (selected ? '<button type="button" id="mail-back" class="btn">← Входящие</button><h3>'+esc(selected.subject || "Без темы")+'</h3>'+
+            '<p>'+esc(selected.sender)+' · '+esc(selected.date)+'</p><p>'+konturLink(selected.url,"Прочитать оригинал в Mail.ru ↗")+'</p>'+
+            '<form class="mail-task"><label for="mail-instruction">Задание по письму</label><textarea id="mail-instruction" required maxlength="2500" rows="3" placeholder="Например, подготовь ответ или выдели сроки и документы"></textarea>'+
+            '<button class="btn btn-primary" type="submit">Передать задание</button><span role="status"></span></form>'+
+            tasks.filter(t=>t.url===selected.url).map(history).join("") :
+            '<details><summary>Папки Mail.ru</summary><p>'+folders+'</p></details><div class="table-wrap"><table class="data"><thead><tr><th>Дата</th><th>Отправитель</th><th>Тема</th></tr></thead><tbody>'+
+            d.items.map((r,i)=>'<tr><td>'+esc(r.date)+'</td><td>'+esc(r.sender)+'</td><td><button class="mail-subject" data-letter="'+i+'">'+esc(r.subject||"Без темы")+'</button></td></tr>').join("")+
+            '</tbody></table></div>'+(tasks.length?'<details><summary>Все задания по письмам</summary>'+tasks.map(t=>'<h4>'+esc(t.subject)+'</h4>'+history(t)).join("")+'</details>':''));
+        target.querySelectorAll("[data-letter]").forEach(b=>b.onclick=()=>{state.mailUrl=d.items[Number(b.dataset.letter)].url;draw();});
+        if (!selected) return;
+        target.querySelector("#mail-back").onclick=()=>{state.mailUrl=null;draw();};
+        var form=target.querySelector("form"), key=crypto.randomUUID();
+        form.onsubmit=async function(e){
+          e.preventDefault(); var instruction=form.querySelector("textarea").value.trim();
+          if (!instruction) return;
+          var btn=form.querySelector("button");btn.disabled=true;
+          try {
+            var t=await api("/api/mailbox/tasks",{method:"POST",body:{url:selected.url,instruction:instruction,request_id:key}});
+            tasks.unshift({id:t.id,url:selected.url,subject:selected.subject,instruction:instruction,state:"queued"});
+            draw();
+          } catch(err){form.querySelector("[role=status]").textContent=err.message;btn.disabled=false;}
+        };
+      }
+      draw();
+    }).catch(function (e) { if (target.isConnected) target.textContent = e.message; });
+  }
+
+  function renderKontur(page) {
+    var view = $("#view");
+    if (view.dataset.kontur === page && view.querySelector("[data-kontur-active]")) return;
+    view.dataset.kontur = page;
+    view.innerHTML = '<article class="card" data-kontur-active><p>Загружаем…</p></article>';
+    api("/api/kontur/sections").then(function (d) {
+      if (state.page !== page) return;
+      var note = '<p class="card-note">Снимок на ' + esc(dateTimeFull(d.synced_at)) + ' МСК</p>';
+      view.innerHTML = '<article class="card" data-kontur-active>' + note +
+          '<p>Периоды и фильтры соответствуют открытым представлениям Эврики. В длинных списках показаны загруженные строки.</p>' +
+          Array.from(new Set(d.sections.map(function (s) { return s.group; }))).map(function (group) {
+            return '<details class="card"><summary><strong>' + esc(group) + '</strong></summary>' +
+              d.sections.filter(function (s) { return s.group === group; }).map(function (s) {
+                var table = s.rows.length ? '<div class="table-wrap"><table class="data"><tbody>' + s.rows.map(function (r) {
+                  var tag = r.header ? "th" : "td";
+                  return "<tr>" + r.cells.map(function (c) { return "<" + tag + ">" + esc(c).replace(/\n/g, "<br>") + "</" + tag + ">"; }).join("") + "</tr>";
+                }).join("") + "</tbody></table></div>" : "";
+                return '<details class="card"><summary>' + esc(s.name) + '</summary><p class="card-note">' +
+                  esc([s.warning, s.synced_at && dateTimeFull(s.synced_at), ...s.notes].filter(Boolean).join(" · ")) + '</p>' +
+                  table + '<p>' + konturLink(s.url, "Открыть в Эврике") + '</p></details>';
+              }).join("") + '</details>';
+          }).join("") + '</article>';
+    }).catch(function (e) {
+      if (state.page === page) view.innerHTML = '<article class="card">' + esc(e.message) + '</article>';
+    });
+  }
+
   function renderLedger() {
     var s = state.snapshot;
     var osv = s.osv || {};
     var accounts = osv.accounts || [];
-    var meta = "строк: " + accounts.length + "<br>источник: " + esc(osv.source || "Эврика") + "<br>" + (osv.synced_at ? dateTimeFull(osv.synced_at) : "");
-    var filtered = accounts.filter(function (a) {
-      var q = state.ledgerFilter.toLowerCase();
-      return !q || (a.number + " " + a.name).toLowerCase().indexOf(q) >= 0;
-    });
-    var totals = filtered.reduce(function (acc, a) {
-      acc.d += Number(a.turnover_debit || 0); acc.c += Number(a.turnover_credit || 0);
-      acc.od += Number(a.outgoing_debit || 0); acc.oc += Number(a.outgoing_credit || 0);
-      return acc;
-    }, { d: 0, c: 0, od: 0, oc: 0 });
+    var sourceRows = Array.isArray(osv.source_rows) ? osv.source_rows : accounts;
+    var meta = "Счетов: " + accounts.length + "<br>Строк в источнике: " + (osv.row_count == null ? "—" : esc(osv.row_count)) +
+      "<br>Источник: " + esc(osv.source || "Эврика") + "<br>" + (osv.synced_at ? dateTimeFull(osv.synced_at) + " МСК" : "");
+    function rowName(a) { return a.name || (a.number ? "" : "Строка без номера счёта"); }
+    function matches(a) {
+      return (a.number + " " + rowName(a)).toLowerCase().includes(state.ledgerFilter.trim().toLowerCase());
+    }
+    function amount(value) { return value == null ? "—" : rub2(value); }
 
     $("#view").innerHTML =
       head("Оборотно-сальдовая ведомость", "все счета, которые вернула Эврика", meta) +
       '<div class="card">' +
-        '<div class="table-tools"><div class="search"><svg class="icon"><use href="#i-search"/></svg><input id="ledger-search" placeholder="Счёт или название" value="' + esc(state.ledgerFilter) + '"></div><span class="muted-count">' + filtered.length + " из " + accounts.length + " счетов</span><button class='btn btn-sm' type='button' id='ledger-csv'>CSV</button></div>" +
+        '<div class="table-tools"><div class="search"><svg class="icon"><use href="#i-search"/></svg><input id="ledger-search" placeholder="Счёт или название" value="' + esc(state.ledgerFilter) + '"></div><span class="muted-count">' + sourceRows.filter(matches).length + " из " + sourceRows.length + " строк</span><button class='btn btn-sm' type='button' id='ledger-csv'>CSV</button></div>" +
         '<div class="table-wrap"><table class="data"><thead><tr><th>Счёт</th><th>Название</th><th style="text-align:right">Оборот Дт</th><th style="text-align:right">Оборот Кт</th><th style="text-align:right">Сальдо Дт</th><th style="text-align:right">Сальдо Кт</th></tr></thead><tbody id="ledger-body">' +
-          filtered.map(function (a) {
-            return '<tr data-search="' + esc((a.number + " " + a.name).toLowerCase()) + '"><td class="account">' + esc(a.number) + '</td><td class="name">' + esc(a.name) + '</td><td class="num">' + (a.turnover_debit ? rub2(a.turnover_debit) : "—") + '</td><td class="num">' + (a.turnover_credit ? rub2(a.turnover_credit) : "—") + '</td><td class="num">' + (a.outgoing_debit ? rub2(a.outgoing_debit) : "—") + '</td><td class="num">' + (a.outgoing_credit ? rub2(a.outgoing_credit) : "—") + "</td></tr>";
+          sourceRows.map(function (a) {
+            return '<tr data-ledger-row' + (matches(a) ? "" : " hidden") + '><td class="account">' + esc(a.number || "—") + '</td><td class="name">' + esc(rowName(a)) + '</td><td class="num">' + amount(a.turnover_debit) + '</td><td class="num">' + amount(a.turnover_credit) + '</td><td class="num">' + amount(a.outgoing_debit) + '</td><td class="num">' + amount(a.outgoing_credit) + "</td></tr>";
           }).join("") +
-          '<tr><td></td><td class="name"><strong>Итого</strong></td><td class="num"><strong>' + rub2(totals.d) + '</strong></td><td class="num"><strong>' + rub2(totals.c) + '</strong></td><td class="num"><strong>' + rub2(totals.od) + '</strong></td><td class="num"><strong>' + rub2(totals.oc) + "</strong></td></tr>" +
         "</tbody></table></div>" +
         '<p class="card-note">ОСВ — источник правды по учёту. Если счёт отсутствует, показатель не рассчитывается: <strong>' + esc((osv.missing_accounts || []).join(", ") || "—") + "</strong>.</p>" +
       "</div>" +
@@ -451,20 +563,17 @@
 
     var csv = $("#ledger-csv");
     if (csv) csv.addEventListener("click", function () {
-      downloadCsv("osv-" + isoToday() + ".csv", [["Счёт", "Название", "Оборот Дт", "Оборот Кт", "Сальдо Дт", "Сальдо Кт"]].concat(filtered.map(function (a) {
-        return [a.number, a.name, a.turnover_debit, a.turnover_credit, a.outgoing_debit, a.outgoing_credit];
+      downloadCsv("osv-" + isoToday() + ".csv", [["Счёт", "Название", "Оборот Дт", "Оборот Кт", "Сальдо Дт", "Сальдо Кт"]].concat(sourceRows.filter(matches).map(function (a) {
+        return [a.number, rowName(a), a.turnover_debit, a.turnover_credit, a.outgoing_debit, a.outgoing_credit];
       })));
     });
     var input = $("#ledger-search");
     if (input) {
       input.addEventListener("input", function () {
         state.ledgerFilter = input.value;
-        var q = input.value.toLowerCase();
-        $$("#ledger-body tr").forEach(function (tr) {
-          var text = tr.getAttribute("data-search");
-          if (!text) return;
-          tr.style.display = !q || text.indexOf(q) >= 0 ? "" : "none";
-        });
+        var rows = $$("#ledger-body tr[data-ledger-row]");
+        rows.forEach(function (tr, index) { tr.hidden = !matches(sourceRows[index]); });
+        $("#view .muted-count").textContent = sourceRows.filter(matches).length + " из " + sourceRows.length + " строк";
       });
     }
   }
@@ -879,48 +988,84 @@
   }
 
   /* ================= MANAGEMENT ================= */
+  async function renderFinancialReport(kind) {
+    var view=$("#view"), opu=kind==="opu";
+    var query=(state.financialPeriods || {})[kind] || {};
+    var params=new URLSearchParams(query), key=kind+"?"+params;
+    state.financialRequest=key;
+    try {
+      var d=await api("/api/management/reports/"+kind+"?"+params);
+      if (state.financialRequest!==key || state.page!==kind) return;
+      var money=v=>v==null?"—":rub2(v), period=iso=>String(iso).split("-").reverse().join(".");
+      var dateText=period(d.period_from)+" — "+period(d.period_to);
+      var card=(title,value)=>'<article class="card"><span class="kicker">'+esc(title)+'</span><div class="big">'+esc(value)+'</div></article>';
+      var table=(headers,rows)=>'<div class="table-wrap"><table class="data"><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join("")+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(c=>'<td>'+esc(c)+'</td>').join("")+'</tr>').join("")+'</tbody></table></div>';
+      var selector=opu?'<label>Техника <select name="machine"><option value="all">Весь парк</option>'+Object.entries(d.machines).map(([k,v])=>'<option value="'+esc(k)+'" '+(query.machine===k?'selected':'')+'>'+esc(v)+'</option>').join("")+'</select></label>':'';
+      var html=head(opu?"ОПУ":"ОДДС",opu?"Доходы и расходы по начислению":"Поступления и списания по дате банка",dateText)+
+        '<form class="card report-filters"><label>С <input required type="date" name="start" value="'+esc(d.period_from)+'"></label><label>По <input required type="date" name="end" value="'+esc(d.period_to)+'"></label>'+selector+'<button class="btn btn-primary">Показать</button></form>';
+      if(opu){
+        var rows=d.rows, sum=k=>rows.reduce((v,r)=>v+r[k],0);
+        var available=rows.length>0 && d.covered;
+        var incomplete=rows.some(r=>r.missing.length);
+        html+='<div class="report-kpis">'+card("Часы по первичке",available?nf(sum("hours"),0)+" ч":"—")+card("Выручка без НДС",available?money(sum("revenue")):"—")+card(incomplete?"После учтённых затрат · предварительно":"Маржа по нормативу ГСМ",available?money(sum("margin")):"—")+'</div>';
+        if(d.company){
+          var c=d.company;
+          html+='<article class="card"><h3>ООО «РЕЗУЛЬТАТ» · начисления по проводкам</h3>'+table(["Выручка без НДС","Производственные затраты","Офис и сбыт","Прочие расходы"],[[money(c.sales-c.vat),money(c.production),money(c.office),money(c.other)]])+
+            '<p class="card-note">Журнал Эврики по '+esc(period(c.through))+'. Затраты показаны по месту возникновения. Внутренние переносы и амортизация исключены. Закрытие месяца определяет итоговую прибыль.</p></article>';
+        }
+        if(rows.length){
+          var fields=[["Часы","hours"],["Выручка без НДС","revenue"],["Начисленная зарплата","gross"],["Удержано из зарплаты, справочно","withheld"],["Взносы работодателя","insurance"],["Сдельная доплата, оценка на руки","supplement"],["ГСМ по норме","fuel"],["Ремонт, управленческая оценка","repair"],["Лизинг и аренда","lease"],["После учтённых затрат","margin"]];
+          var missingLabels={gross:"начисленный ФОТ и взносы",withheld:"начисленный ФОТ и взносы",insurance:"начисленный ФОТ и взносы",lease:"стоимость аренды",repair:"ремонт",fuel:"норма или цена ДТ",supplement:"сдельная доплата"};
+          var missing=(r,k)=>r.missing.includes(missingLabels[k]) || (k==="supplement" && r.missing.includes(missingLabels.gross));
+          html+='<article class="card"><h3>Экономика техники</h3>'+table(["Показатель",...rows.map(r=>r.name),"Итого"],fields.map(([label,k])=>[label,...rows.map(r=>missing(r,k)?"—":k==="hours"?nf(r[k],0):money(r[k])),rows.some(r=>missing(r,k))?"—":k==="hours"?nf(sum(k),0):money(sum(k))]))+
+          '<p class="card-note">'+esc([...new Set(rows.flatMap(r=>r.missing))].join(" · ") || "Все статьи заполнены")+'</p></article>';
+        }
+        if(d.warnings.length)html+='<p class="card-note">'+esc(d.warnings.join(" · "))+'</p>';
+        html+='<article class="card"><h3>ГСМ за период</h3>'+table(["По норме, л","Заправлено по картам, л","Заправки без НДС"],[[available&&!rows.some(r=>r.missing.includes("норма или цена ДТ"))?nf(sum("norm_liters"),2):"—",d.card_liters==null?"—":nf(d.card_liters,2),money(d.card_net)]])+
+          '<p class="card-note">Часы по путевым × норма машины × средневзвешенная цена литра ДТ без НДС за месяц. С сентября JCB — 7 л/ч, LiuGong — 5,5 л/ч. С декабря по март надбавка 10%. Карта 0019 закреплена за 0610, общая карта входит в итог парка. Для определения перерасхода нужны остатки топлива в баках на начало и конец периода.</p></article>'+
+          '<details class="card"><summary>Как считается ОПУ</summary><p>Выручка за полный месяц берётся из УПД без НДС. Внутри ноября выручка распределена по часам путевых. Ноябрь предварительный, есть вопросы по сменам 0610 и 3758. Месячная зарплата, взносы и ремонт распределяются по часам, лизинг — по календарным дням. НДФЛ уже входит в начисленную зарплату. Сдельная доплата показана сверх суммы к выдаче по зарплатному регистру. Окончательная маржа требует сверки начислений и взносов по доплатам. Амортизация исключена.</p></details>'+
+          '<article class="card"><h3>Бюджет выручки 2027</h3>'+table(["Парк","Октябрь, ч","Ноябрь, ч","Среднее, ч/мес","Часы за год","Выручка за год без НДС"],d.budget.map(b=>[b.label,b.base[0].hours,b.base[1].hours,nf(b.hours,1),nf(b.annual_hours,0),money(b.annual)]))+'<p class="card-note">Среднее за октябрь и ноябрь 2026 × 12. В сценарии четырёх машин исключена арендованная РСК 8236. Ставки и состав заказов сохранены на уровне двух месяцев.</p></article>';
+      } else {
+        html+='<article class="card"><h3>'+esc(d.bank)+'</h3><p>'+esc(d.available?"Выписка за "+period(d.start)+" — "+period(d.end):"В выбранном периоде выписка отсутствует")+'</p>'+
+          (d.available?table(["На начало","Поступило","Списано","На конец"],[[money(d.opening),money(d.income),money(d.expense),money(d.closing)]])+table(["Дата движения","Поступило","Списано"],d.days.map(r=>[period(r.date),money(r.income),money(r.expense)])):"")+
+          (d.available && d.bank_closing != null ? table(["Остаток по выписке на "+period(d.end),"Остаток по расчёту","Разница (расчёт минус банк)"],[[money(d.bank_closing),money(d.closing),money(d.closing_delta)]]) +
+            '<p class="card-note">'+(d.closing_delta === 0 ? 'Остаток совпадает с выпиской.' : 'Есть расхождение. Проверьте движения за период.')+'</p>'
+            : d.available ? '<p class="card-note">В загруженных данных нет контрольного остатка банка на конец выбранного периода.</p>' : '')+
+          '<p class="card-note">Последняя выписка Альфы сформирована '+esc(dateTimeFull(d.at))+' МСК. '+(!d.complete?'Выбранный период покрыт не полностью. ':'')+'Обороты ВТБ требуют отдельного подтверждения.</p></article>'+
+          '<article class="card"><h3>Текущие остатки</h3>'+table(["Банк","Подтверждено банком","Последняя проверка","Статус"],d.current_bank.accounts.map(r=>[r.bank,money(r.amount),r.checked_at?dateTimeFull(r.checked_at):"—",r.status]))+'</article>';
+      }
+      view.innerHTML=html+'<a class="btn" href="#/management">Контроль учёта и сверки ↗</a>';
+      var form=view.querySelector(".report-filters");
+      form.onsubmit=e=>{e.preventDefault();var q=Object.fromEntries(new FormData(form));if(q.start>q.end){toast("Дата окончания раньше начала",true);return;}state.financialPeriods=state.financialPeriods||{};state.financialPeriods[kind]=q;renderFinancialReport(kind);};
+    } catch(e){if(state.page===kind && state.financialRequest===key)view.textContent=e.message;}
+  }
+
   function renderManagement() {
-    $("#view").innerHTML = head("Управленка", "P&L, ДДС, баланс, бюджет и готовность", "снимок 28.11.2026") +
+    $("#view").innerHTML = head("Контроль учёта", "Готовность и сверки", "загрузка") +
       '<div class="card"><p class="card-note">Загружаем управленческий снимок…</p></div>';
     api("/api/management").then(function (m) {
-      var p = m.pnl || {}, d = m.dds || {}, b = m.balance || {}, budget = m.budget || {};
+      if (state.page !== "management") return;
+      var b = m.balance || {};
       var blocks = (m.blocks || []).map(function (x) {
         var cls = x.status >= 90 ? "badge-green" : x.status >= 60 ? "badge-amber" : "badge-red";
         return '<tr><td>' + esc(x.name) + '</td><td><span class="badge ' + cls + '">' + x.status + '%</span></td><td>' + esc(x.note || "") + '</td></tr>';
-      }).join("");
-      var months = (d.months || []).map(function (x) {
-        return '<tr><td>' + esc(x.month) + '</td><td>' + rub2(x["in"]) + '</td><td>' + rub2(x.out) + '</td><td>' + rub2(x.net) + '</td></tr>';
       }).join("");
       var blockers = (m.blockers || []).map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("");
       var checks = (m.checks || []).map(function (x) {
         return '<tr><td><span class="badge ' + (x.ok ? "badge-green" : "badge-red") + '">' + (x.ok ? "✓" : "✕") + '</span></td><td>' + esc(x.name) + '</td><td class="faint">' + esc(x.detail) + '</td></tr>';
       }).join("");
-      var scenarios = (budget.scenarios || []).map(function (x) {
-        return '<tr><td>' + esc(x.name) + '</td><td>' + Number(x.hours).toLocaleString("ru-RU") + ' ч</td><td>' + rub2(x.rate) + '</td><td>' + rub2(x.annual) + '</td></tr>';
-      }).join("");
-      var pf = m.plan_fact || {};
-      var pfRows = (pf.rows || []).map(function (x) {
-        var delta = Number(x.plan || 0) - Number(x.actual || 0);
-        return '<tr><td>' + esc(x.name) + '</td><td>' + rub2(x.actual || 0) + '</td><td>' + rub2(x.plan || 0) + '</td><td>' + rub2(delta) + '</td></tr>';
-      }).join("");
-      $("#view").innerHTML = head("Управленка", "P&L, ДДС, баланс, бюджет и готовность", "снимок " + esc(m.as_of || "")) +
+      $("#view").innerHTML = head("Контроль учёта", "Готовность и сверки", "снимок " + esc(m.as_of || "")) +
+        '<p><a class="btn btn-primary" href="#/opu">Открыть ОПУ</a> <a class="btn" href="#/odds">Открыть ОДДС</a></p>' +
         '<div class="grid">' +
-        '<article class="card span-3"><span class="kicker">Готовность</span><div class="big">' + Number(m.score || 0) + '%</div><p class="card-note">' + esc(m.score_note || "") + '</p></article>' +
-        '<article class="card span-3"><span class="kicker">Операционная прибыль</span><div class="big">' + rub2(p.operating || 0) + '</div><p class="card-note">PBT ' + rub2(p.pbt || 0) + '</p></article>' +
-        '<article class="card span-3"><span class="kicker">Деньги</span><div class="big">' + rub2(d.cash || 0) + '</div><p class="card-note">разрыв до 05.12 ' + rub2(d.gap_05_12 || 0) + '</p></article>' +
+        '<article class="card span-3"><span class="kicker">Последняя оценка готовности</span><div class="big">' + Number(m.score || 0) + '%</div><p class="card-note">' + esc(m.score_note || "") + '</p></article>' +
         '<article class="card span-3"><span class="kicker">Баланс</span><div class="big">' + rub2(b.assets || 0) + '</div><p class="card-note">активы = пассивы, diff ' + rub2(b.diff || 0) + '</p></article>' +
         '</div>' +
         '<article class="card"><div class="card-head"><div><span class="kicker">Блоки</span><h3>Готовность контура</h3></div></div><div class="table-wrap"><table class="data"><thead><tr><th>Блок</th><th>Готовность</th><th>Что осталось</th></tr></thead><tbody>' + blocks + '</tbody></table></div></article>' +
-        '<div class="grid"><article class="card span-6"><div class="card-head"><div><span class="kicker">P&L</span><h3>Итог</h3></div></div><div class="table-wrap"><table class="data"><tbody>' +
-        '<tr><td>Выручка</td><td>' + rub2(p.revenue || 0) + '</td></tr><tr><td>Прямые</td><td>' + rub2(p.direct || 0) + '</td></tr><tr><td><b>Валовая маржа</b></td><td><b>' + rub2(p.gross || 0) + '</b></td></tr><tr><td>ОФИС</td><td>' + rub2(p.office || 0) + '</td></tr><tr><td><b>Операционная</b></td><td><b>' + rub2(p.operating || 0) + '</b></td></tr><tr><td>Прочие</td><td>' + rub2(p.other || 0) + '</td></tr><tr><td><b>PBT</b></td><td><b>' + rub2(p.pbt || 0) + '</b></td></tr></tbody></table></div></article>' +
-        '<article class="card span-6"><div class="card-head"><div><span class="kicker">ДДС</span><h3>Факт по месяцам</h3></div></div><div class="table-wrap"><table class="data"><thead><tr><th>Месяц</th><th>Поступления</th><th>Платежи</th><th>Поток</th></tr></thead><tbody>' + months + '</tbody></table></div><p class="card-note">Разрыв до 31.12: <b>' + rub2(d.gap_31_12 || 0) + '</b></p></article></div>' +
-        '<div class="grid"><article class="card span-6"><div class="card-head"><div><span class="kicker">Баланс</span><h3>Каркас</h3></div></div><div class="table-wrap"><table class="data"><tbody><tr><td>Активы</td><td>' + rub2(b.assets || 0) + '</td></tr><tr><td>Пассивы + капитал</td><td>' + rub2(b.liabilities_equity || 0) + '</td></tr><tr><td>Деньги ОСВ / банк</td><td>' + rub2(b.cash_osv || 0) + ' / ' + rub2(b.cash_bank || 0) + '</td></tr><tr><td>Расхождение денег</td><td>' + rub2(b.cash_diff || 0) + '</td></tr></tbody></table></div><p class="card-note">' + esc(b.status || "") + '</p></article>' +
-        '<article class="card span-6"><div class="card-head"><div><span class="kicker">Бюджет 2027</span><h3>Сценарии</h3></div></div><div class="table-wrap"><table class="data"><thead><tr><th>Сценарий</th><th>Часы/мес</th><th>Ставка</th><th>Выручка/год</th></tr></thead><tbody>' + scenarios + '</tbody></table></div><p class="card-note">' + esc(budget.note || "") + '</p></article></div>' +
-        '<article class="card"><div class="card-head"><div><span class="kicker">План-факт</span><h3>2026 run-rate vs 2027</h3></div><span class="badge badge-amber">условно</span></div><div class="table-wrap"><table class="data"><thead><tr><th>Показатель</th><th>2026 run-rate</th><th>2027 план</th><th>Δ</th></tr></thead><tbody>' + (pfRows || '<tr><td colspan="4">Нет данных</td></tr>') + '</tbody></table></div><p class="card-note">' + esc(pf.note || "") + '</p></article>' +
-        '<article class="card"><div class="card-head"><div><span class="kicker">Проверки</span><h3>Арифметика</h3></div></div><div class="table-wrap"><table class="data"><thead><tr><th></th><th>Проверка</th><th>Расшифровка</th></tr></thead><tbody>' + (checks || '<tr><td colspan="3">Нет проверок</td></tr>') + '</tbody></table></div></article>' +
+        '<article class="card"><div class="card-head"><div><span class="kicker">Проверки</span><h3>Арифметика снимка</h3></div></div><div class="table-wrap"><table class="data"><thead><tr><th></th><th>Проверка</th><th>Расшифровка</th></tr></thead><tbody>' + (checks || '<tr><td colspan="3">Нет проверок</td></tr>') + '</tbody></table></div></article>' +
+        (m.waybills ? '<article class="card"><h3>Сверка часов с УПД</h3><div class="table-wrap"><table class="data"><thead><tr><th>Месяц</th><th>Справок ЭСМ-7</th><th>Часы по справкам</th><th>Часы по УПД</th><th>Разница</th></tr></thead><tbody>'+m.waybills.map(r=>'<tr><td>'+esc(r.month)+'</td><td>'+esc(r.count)+'</td><td>'+esc(r.hours)+'</td><td>'+esc(r.upd)+'</td><td>'+esc(r.hours-r.upd)+'</td></tr>').join("")+'</tbody></table></div></article>' : '') +
         '<article class="card"><div class="card-head"><div><span class="kicker">Блокеры</span><h3>Что мешает 100%</h3></div></div><ul>' + blockers + '</ul></article>';
     }).catch(function (e) {
-      $("#view").innerHTML = head("Управленка", "P&L, ДДС, баланс, бюджет", "ошибка") +
+      $("#view").innerHTML = head("Контроль учёта", "Готовность и сверки", "ошибка") +
         '<div class="card"><p class="card-note">' + esc(e.message) + '</p></div>';
     });
   }
@@ -935,7 +1080,17 @@
     var actual = s.cash_confirmed ? (s.cash_actual || null) : null;
     var accounts = bank.accounts || [];
     var cred = s.creditors || {};
-    var mainCreditor = (cred.creditors || [])[0] || {};
+    var debtors = s.debtors || {};
+    var creditorHtml = (cred.creditors || []).map(function (c) {
+      return '<div class="list-item"><div class="li-body"><div class="li-title">' + esc(c.name) + '</div></div><span class="li-amount">' + (c.net == null ? "—" : rub2(c.net)) + '</span></div>';
+    }).join("");
+    var debtorHtml = (debtors.items || []).map(function (d) {
+      return '<div class="list-item"><div class="li-body"><div class="li-title">' + esc(d.name) + '</div><div class="li-detail">' + esc(d.contract || "") + '</div></div><span class="li-amount">' + (d.debit == null ? "—" : rub2(d.debit)) + '</span></div>';
+    }).join("");
+    function detailDate(detail) {
+      var day = detail.report_through || detail.as_of;
+      return day ? "Данные на " + esc(dateShort(day)) : "Дата расшифровки не подтверждена";
+    }
     var advances = cred.advances || [];
     var loans = s.loans || {};
     var lenders = loans.lenders || [];
@@ -946,12 +1101,9 @@
     var otherHtml = loanOther.map(function (l) {
       return '<div class="list-item"><span class="li-icon"><svg class="icon"><use href="#i-alert"/></svg></span><div class="li-body"><div class="li-title">' + esc(l.name) + '</div><div class="li-detail">' + dateShort(l.date) + ' · ' + esc(l.purpose) + ' · ' + esc(l.note) + '</div></div><span class="li-amount">' + rub2(l.amount) + '</span></div>';
     }).join("");
-    var advanceHtml = advances.slice(0, 6).map(function (a) {
+    var advanceHtml = advances.map(function (a) {
       return '<div class="list-item"><span class="li-icon"><svg class="icon"><use href="#i-bank"/></svg></span><div class="li-body"><div class="li-title">' + esc(a.name) + '</div><div class="li-detail">ИНН ' + esc(a.inn || "—") + (a.note ? " · " + esc(a.note) : "") + '</div></div><span class="li-amount">' + rub2(a.debit) + '</span></div>';
     }).join("");
-    var alfaAccount = accounts.filter(function (x) { return /АЛЬФА/i.test(x.bank || ""); })[0] || {};
-    var vtbAccount = accounts.filter(function (x) { return /ВТБ/i.test(x.bank || ""); })[0] || {};
-    var vtbOsv = Math.max(0, Number(m.cash_osv || 0) - Number(alfaAccount.balance || 0));
     function knownAccount(a) {
       var ab = String(a.bank || "");
       return (mb.accounts || []).filter(function (x) {
@@ -961,20 +1113,15 @@
     }
     var accountCards = accounts.map(function (a) {
       var match = knownAccount(a);
-      var matchConfirmed = !match || match.confirmed !== false;
+      var matchConfirmed = !!match && match.confirmed === true;
       var isVtb = /ВТБ/i.test(a.bank || "");
-      var hasData = !!match || a.integrated || a.statement_available;
-      var shown = match ? (Number(match.amount || 0) > 0 ? rub2(match.amount) : "нет данных") : (hasData ? rub2(a.balance) : "—");
-      var note = match
-        ? "Остаток по последней выписке на " + dateShort(match.as_of) + (matchConfirmed ? (match.as_of !== mb.as_of ? " (часть общей суммы)" : "") : " — выпиской не подтверждён, в итог банка не включён") + ". Источник: " + esc(mb.source || "выписка") + "."
-        : a.integrated
-          ? "Операции и остаток приходят из Контура."
-          : a.statement_available
-            ? "Выписка загружена из Контура. Автоматический обмен не подтверждён." + (a.balance_note ? " " + a.balance_note : "")
-            : "Счёт заведён в Контуре, но банк не подключён к обмену. «—» — это не остаток, а отсутствие данных." + (isVtb && vtbOsv > 0.01 ? " По ОСВ 51 ориентир: " + rub2(vtbOsv) + "; нужна выписка ВТБ." : "");
-      return '<article class="card span-4"><div class="card-head"><div><span class="kicker">' + esc(a.bank) + '</span><h3 style="font-size:22px">' + shown + '</h3></div><span class="badge ' + (match ? (matchConfirmed ? "badge-green" : "badge-amber") : a.integrated ? "badge-green" : a.statement_available ? "badge-blue" : "badge-amber") + '">' + (match ? (matchConfirmed ? "остаток из выписки" : "не подтверждён") : a.integrated ? "интеграция live" : a.statement_available ? "выписка" : "нет интеграции") + '</span></div>' +
+      var feed=(bank.exchange?.banks || {})[isVtb ? "vtb" : "alfa"];
+
+      var shown = matchConfirmed ? rub2(match.amount) : "Нет подтверждения";
+      var note = esc(match?.status || "Свежий остаток по счёту пока не получен");
+      return '<article class="card span-4"><div class="card-head"><div><span class="kicker">' + esc(a.bank) + '</span><h3 style="font-size:22px">' + shown + '</h3></div><span class="badge ' + (matchConfirmed ? "badge-green" : "badge-amber") + '">' + (matchConfirmed ? "подтверждено банком" : "остаток не получен") + '</span></div>' +
         '<div class="list"><div class="list-item"><span class="li-icon"><svg class="icon"><use href="#i-bank"/></svg></span><div class="li-body"><div class="li-title">' + esc(a.number) + '</div><div class="li-detail">' + esc(a.name) + " · " + esc(a.role || "") + '</div></div></div>' +
-        '<div class="list-item"><span class="li-icon"><svg class="icon"><use href="#i-refresh"/></svg></span><div class="li-body"><div class="li-title">Последняя синхронизация</div><div class="li-detail">' + (match ? dateShort(match.as_of) : a.last_sync ? dateTimeFull(a.last_sync) : "нет данных") + "</div></div></div></div>" +
+        '<div class="list-item"><span class="li-icon"><svg class="icon"><use href="#i-refresh"/></svg></span><div class="li-body"><div class="li-title">Обмен с Контуром</div><div class="li-detail">' + (feed?.last_sync ? dateTimeFull(feed.last_sync) : "нет данных") + "</div></div></div></div>" +
         '<p class="card-note">' + note + "</p></article>";
     }).join("");
 
@@ -985,7 +1132,7 @@
       ${head("Деньги", "счета, остатки, интеграции", "операций: " + esc(bank.operations_count || 0) + "<br>интеграций: " + esc(bank.integration_count || 0))}
       <div class="grid" style="margin-bottom:14px">${moneyReconCard(money)}</div>
       <div class="grid">${accountCards}
-        <article class="card span-4 kpi"><div class="kicker">Займы 62 Кт</div><div class="kpi-value amber">${rub2(loans.loans_total || 0)}</div><div class="kpi-sub">${loans.lenders_count || 0} займодавца · ещё ${rub2(loans.other_total || 0)} — УК</div><div class="kpi-foot"><span class="dot dot-amber"></span>на 66/67, не 62</div></article>
+        <article class="card span-4 kpi"><div class="kicker">Займы 62 Кт</div><div class="kpi-value amber">${loans.loans_total == null ? "—" : rub2(loans.loans_total)}</div><div class="kpi-sub">${detailDate(loans)}</div><div class="kpi-foot"><span class="dot dot-amber"></span>на 66/67, не 62</div></article>
       </div>
       <div class="grid" style="margin-top:14px">
         <article class="card span-7">
@@ -995,7 +1142,7 @@
             <div class="recon-row"><span>Деньги · банк</span><span></span><span class="v">${mb.known ? rub2(mb.amount) : "нет данных"}</span><span class="d">${mb.known ? esc(dateShort(mb.as_of)) : "нужна выписка"}</span></div>
             <div class="recon-row"><span>Деньги · учёт (ОСВ 51)</span><span></span><span class="v">${money.accounting && money.accounting.known !== false ? rub2(money.accounting.amount) : "нет данных"}</span><span class="d">${money.accounting && money.accounting.as_of ? esc(dateShort(money.accounting.as_of)) : "нет данных"}</span></div>
             <div class="recon-row"><span>Кредиторка 60</span><span></span><span class="v">${rub2(m.ap_credit)}</span><span class="d neg">${nf(apCover, 1)}%</span></div>
-            <div class="recon-row"><span>62 Кт — займы</span><span></span><span class="v">${rub2(m.ar_credit)}</span><span class="d neg">отдельно</span></div>
+            <div class="recon-row"><span>Кредитовое сальдо 62</span><span></span><span class="v">${rub2(m.ar_credit)}</span><span class="d neg">отдельно</span></div>
           </div>
           <p class="card-note">Покрытие считается по остатку банка (последняя выписка), а не по ОСВ: ОСВ 51 — учётный остаток, он отстаёт от банка на непроведённые операции. Лизинг, аренда, зарплата и возврат займов сюда не входят — это нижняя граница риска.</p>
         </article>
@@ -1004,27 +1151,34 @@
           <div class="list">
             <div class="list-item"><span class="li-icon"><svg class="icon"><use href="#i-check"/></svg></span><div class="li-body"><div class="li-title">Банк по выписке</div><div class="li-detail">${mb.known ? rub2(mb.amount) + " на " + esc(dateShort(mb.as_of)) + (mb.stale ? " · остаток устарел (" + esc(mb.age_text || "") + ")" : "") : "нет подтверждённого остатка — нужна выписка"}</div></div></div>
             <div class="list-item"><span class="li-icon"><svg class="icon"><use href="#i-alert"/></svg></span><div class="li-body"><div class="li-title">ОСВ 51 — это учёт, не банк</div><div class="li-detail">По учёту ${money.accounting && money.accounting.known !== false ? rub2(money.accounting.amount) : "нет данных"}. ${esc(money.diff_text || "")}</div></div></div>
-            <div class="list-item"><span class="li-icon"><svg class="icon"><use href="#i-alert"/></svg></span><div class="li-body"><div class="li-title">62 Кт — не долг покупателей</div><div class="li-detail">${rub2(loans.loans_total || 0)} — займы, ещё ${rub2(loans.other_total || 0)} — взнос в УК; разнести на 66/67 и 75/80.</div></div></div>
+            <div class="list-item"><span class="li-icon"><svg class="icon"><use href="#i-alert"/></svg></span><div class="li-body"><div class="li-title">62 Кт — не долг покупателей</div><div class="li-detail">Дебиторка покупателей отражена по дебету. Состав кредитового остатка приведён в отдельной расшифровке.</div></div></div>
           </div>
           <p class="card-note">Данные из Контура и последней выписки. Если банк не подтверждён — так и написано «нет данных».</p>
         </article>
       </div>
+      <article class="card" style="margin-top:14px"><h3>Счёт 62 · кредитовое сальдо</h3><p>${detailDate(debtors)} · ${sourceStatus(s, "credit_62")}</p>
+        ${(debtors.credit_items || []).map(r=>'<div class="book-row"><span>'+esc(r.name)+'</span><b>'+rub2(r.credit)+'</b></div>').join("")}</article>
       <article class="card" style="margin-top:14px">
-        <div class="card-head"><div><span class="kicker">62 · займы</span><h3 style="font-size:20px">Кто дал и сколько</h3></div><span class="badge badge-amber">Кт ${rub2(loans.total_62_credit || m.ar_credit)}</span></div>
+        <div class="card-head"><div><span class="kicker">Архив договоров · займы</span><h3 style="font-size:20px">Кто дал и сколько</h3></div><span class="badge badge-amber">ОСВ Кт ${rub2(m.ar_credit)}</span></div>
         <div class="list">${lenderHtml}</div>
         <div class="list" style="margin-top:4px">${otherHtml}</div>
-        <p class="card-note"><strong>Займы — ${rub2(loans.loans_total || 0)}.</strong> Всё это записано в 62 Кт, а не в 66/67. Ещё ${rub2(loans.other_total || 0)} — взнос в уставный капитал от Федотова Е. В.; он ошибочно попал в 62, его место — 75/80. Итого 62 Кт: ${rub2(loans.total_62_credit || m.ar_credit)}.</p>
+        <p class="card-note">${detailDate(loans)} · реестр классификации по договорам</p>
       </article>
       <article class="card" style="margin-top:14px">
-        <div class="card-head"><div><span class="kicker">60 · расшифровка</span><h3 style="font-size:20px">Кому и сколько должна компания</h3></div><span class="badge badge-red">Кт ${rub2(cred.credit_balance || m.ap_credit)}</span></div>
+        <div class="card-head"><div><span class="kicker">60 · расшифровка</span><h3 style="font-size:20px">Кому и сколько должна компания</h3></div><span class="badge badge-red">ОСВ Кт ${rub2(m.ap_credit)}</span></div>
         <div class="list">
-          <div class="list-item"><span class="li-icon"><svg class="icon"><use href="#i-alert"/></svg></span><div class="li-body"><div class="li-title">${esc(mainCreditor.name || "—")}</div><div class="li-detail">ИНН ${esc(mainCreditor.inn || "—")} · начислено ${rub2(mainCreditor.credit || 0)} · оплачено ${rub2(mainCreditor.debit || 0)}</div></div><span class="li-amount">${rub2(mainCreditor.net || cred.credit_balance || 0)}</span></div>
+        ${creditorHtml || "Расшифровка поставщиков отсутствует"}
         </div>
-        <p class="card-note"><strong>Вся кредиторка 60 — это Хапова.</strong> Остальные поставщики закрыты в ноль; 60 Дт ${rub2(cred.debit_balance || 0)} — это авансы, а не долг. Чистая кредиторка 60: ${rub2(cred.net || (cred.credit_balance - cred.debit_balance))}.</p>
+        <p class="card-note">${detailDate(cred)} · ${sourceStatus(s, "creditors")}</p>
         <div class="list" style="margin-top:4px">
-          <div class="list-item"><div class="li-body"><div class="li-title" style="font-size:10.5px">Авансы (60 Дт), всего ${rub2(cred.debit_balance || 0)}</div></div></div>
+          <div class="list-item"><div class="li-body"><div class="li-title" style="font-size:10.5px">Авансы (ОСВ 60 Дт), всего ${rub2(m.ap_debit)}</div></div></div>
           ${advanceHtml}
         </div>
+      </article>
+      <article class="card" style="margin-top:14px">
+        <div class="card-head"><h3>Дебиторка покупателей</h3><span class="badge badge-amber">ОСВ 62 Дт ${rub2(m.ar_debit)}</span></div>
+        <div class="list">${debtorHtml || "Расшифровка покупателей отсутствует"}</div>
+        <p class="card-note">${detailDate(debtors)} · ${sourceStatus(s, "debtors")}</p>
       </article>`;
   }
 
@@ -1126,8 +1280,9 @@
     }).join("");
 
     $("#view").innerHTML = `
-      ${head("Налоги", "текущие налоги: начислено и оплачено", "НДС III кв.: " + (vatKnown ? compact(vatCurrent) : "нет данных") + "<br>ЕНП не разнесено: " + compact(unallocated))}
-      <div class="grid">
+      ${head("Налоги", "Сверка начислений и платежей", "ЕНС по данным Экстерна")}
+      <article class="card"><div class="kicker">Сальдо ЕНС на ${dateShort((s.ens_balance || {}).as_of)}</div><h3>${s.ens_balance && s.ens_balance.balance != null ? rub2(s.ens_balance.balance) : "Нет подтверждённых данных"}</h3><p>${s.ens_balance && s.ens_balance.due_label ? esc(s.ens_balance.due_label) + " · " + rub2(s.ens_balance.to_pay) + ". Зарезервировано " + rub2(s.ens_balance.reserved) + "." : ""}</p></article>
+      ${tax.current ? `      <div class="grid">
         <article class="card span-3 kpi"><div class="kicker">НДС III кв.</div><div class="kpi-value green">${vatKnown ? rub2(vatCurrent) : "—"}</div><div class="kpi-sub">${vatKnown ? "начислен и оплачен 17.11" : "нет данных"}</div><div class="kpi-foot"><span class="dot dot-green"></span>${vatKnown ? "расхождение 0" : "нет данных"}</div></article>
         <article class="card span-3 kpi"><div class="kicker">НДФЛ 68.фл</div><div class="kpi-value amber">${rub2(ndfl)}</div><div class="kpi-sub">зачтено ${rub2(ndflAlloc)} · расхождение ${rub2(ndfl - ndflAlloc)}</div><div class="kpi-foot"><span class="dot dot-amber"></span>не закрыт</div></article>
         <article class="card span-3 kpi"><div class="kicker">Взносы 69</div><div class="kpi-value amber">${rub2(contrib)}</div><div class="kpi-sub">зачтено ${rub2(contribAlloc)} · остаток ${rub2(contrib - contribAlloc)}</div><div class="kpi-foot"><span class="dot dot-amber"></span>частично</div></article>
@@ -1150,13 +1305,18 @@
           </div>
           <p class="card-note">${vatKnown ? "<strong>НДС III кв. закрыт.</strong>" : "<strong>НДС: нет данных за текущий период.</strong>"} НДФЛ и взносы — текущие начисления. Из оплаченного ЕНП ${rub2(paid)} зачтено ${rub2(allocated)}, ещё ${rub2(unallocated)} не разнесено; после зачёта остаток ${rub2(net)}. Начисление и оплата уже сопоставлены.</p>
         </article>
+` : `<article class="card"><h3>Распределение ЕНП</h3><p>Последний регистр начислений и зачётов на ${dateShort(tax.as_of)}. Для расчёта на сегодня требуется обновлённый регистр.</p></article><div class="grid">`}
         <article class="card span-5">
-          <div class="card-head"><div><span class="kicker">НДС+</span><h3 style="font-size:19px">Расхождения</h3></div><span class="badge ${nds.purchase_discrepancies ? "badge-amber" : "badge-green"}">${nds.purchase_discrepancies || 0} в покупках</span></div>
-          <div class="list">
-            <div class="list-item"><span class="li-icon"><svg class="icon"><use href="#i-check"/></svg></span><div class="li-body"><div class="li-title">Ошибок: ${esc(nds.errors || 0)}</div><div class="li-detail">Предупреждений: ${esc(nds.warnings || 0)}</div></div></div>
-            <div class="list-item"><span class="li-icon"><svg class="icon"><use href="#i-alert"/></svg></span><div class="li-body"><div class="li-title">Книга покупок: ${esc(nds.purchase_discrepancies || 0)}</div><div class="li-detail">Книга продаж: ${esc(nds.sales_discrepancies || 0)}</div></div></div>
-          </div>
-          <p class="card-note">${esc(nds.note || "")}</p>
+          <div class="card-head"><div><span class="kicker">Контур.НДС+</span><h3>Сверка счетов-фактур</h3></div></div>
+          ${(nds.periods || []).map(function(q) {
+            return '<section class="vat-quarter"><h4>' + konturLink(q.url,q.period + ' ↗') + '</h4>' + (q.read_at ? '<small>Снимок '+esc(dateTimeFull(q.read_at))+' МСК</small>' : '') +
+              [["purchases","Книга покупок"],["sales","Книга продаж"]].map(function(pair){
+                var book=q[pair[0]];
+                return '<div class="book-row"><span>'+pair[1]+'</span><strong class="'+(!book.loaded ? 'muted' : book.differences ? 'amber' : 'mint')+'">'+
+                  (book.loaded ? esc(book.differences)+' с расхождениями · '+esc(book.matched)+' без' : 'Книга не загружена')+'</strong></div>';
+              }).join("")+'</section>';
+          }).join("") || '<p>Снимок книг пока не получен.</p>'}
+          <p class="card-note">${nds.checked_at ? 'Проверка '+esc(dateTimeFull(nds.checked_at))+' МСК' : ''} ${nds.ok === false ? ' · часть данных недоступна' : ''}</p>
         </article>
       </div>
       <div class="grid" style="margin-top:14px">
@@ -1173,7 +1333,7 @@
             <div class="recon-row"><span>Взносы</span><span></span><span class="v">${rub2(taxAct.tax_allocated)}</span><span class="d"></span></div>
             <div class="recon-row"><span>Пени</span><span></span><span class="v">${rub2(taxAct.penalty_allocated)}</span><span class="d"></span></div>
           </div>
-          <p class="card-note">${esc(taxAct.note || "")}${ens.note ? " " + esc(ens.note) : ""}</p>
+          <p class="card-note">${esc(taxAct.note || "")}${!(s.ens_balance || {}).as_of && ens.note ? " " + esc(ens.note) : ""}</p>
         </article>
       </div>`;
   }
@@ -1233,6 +1393,14 @@
 
   function payStatusLabel(status) {
     return { queued: "в очереди", in_progress: "исполняется", paid: "оплачено", failed: "ошибка" }[status] || "";
+  }
+
+  async function uploadInvoice(id,file){
+    if(file.size>10*1024*1024)throw Error("Файл больше 10 МБ");
+    var fd=new FormData();fd.append("file",file);
+    var r=await fetch("/api/treasury/"+id+"/invoice",{method:"POST",credentials:"same-origin",headers:{"X-CSRF-Token":cookie("fin_csrf")},body:fd});
+    if(!r.ok)throw Error("Файл не прикреплён (HTTP "+r.status+")");
+    return r.json();
   }
 
   function treasuryCard(req, canEdit) {
@@ -1301,20 +1469,36 @@
       }
     }
 
-    return '<article class="treasury-item' + (checked ? " selected" : "") + (registered ? " registered" : "") + '">' +
-      '<div class="treasury-main">' +
-        '<div class="treasury-line">' + (check ? '<span class="treasury-pick">' + check + '</span>' : "") +
-          '<span class="treasury-number">' + esc(req.number) + '</span>' + badge + payBadge +
-          '<span class="treasury-due">' + (paid ? 'оплачено ' + dateShort(req.paid_at) : 'срок ' + dateShort(req.due_date)) + '</span></div>' +
-        '<div class="treasury-counterparty">' + esc(req.counterparty) + (req.inn ? ' · ИНН ' + esc(req.inn) : '') + '</div>' +
-        (req.purpose ? '<div class="treasury-purpose">' + esc(req.purpose) + '</div>' : '') +
-        (meta.length ? '<div class="treasury-meta">' + meta.join("") + '</div>' : '') +
-        (req.note ? '<div class="treasury-note">' + esc(req.note) + '</div>' : '') +
-      '</div>' +
-      '<div class="treasury-side"><div class="treasury-amount">' + rub2(req.amount) + '</div>' +
-        (req.created_by_name ? '<div class="treasury-author">' + esc(req.created_by_name) + '</div>' : '') +
-        '<div class="treasury-actions">' + actions + '</div></div>' +
-      '</article>';
+    if (req.alfa_order) {
+      var receiptTime = req.alfa_checked_at ? " · последняя квитанция: " + dateTimeFull(req.alfa_checked_at) + " МСК" : " · квитанция ещё не получена";
+      meta.push("<span>" + esc("Альфа · " + req.alfa_order + receiptTime) + "</span>");
+    }
+    if (state.me?.role === "owner" && (!paid || req.alfa_order)) {
+      var statusOnly = !!req.alfa_order;
+      var enabled = state.treasury.alfa_payment_configured && (statusOnly || req.register_status === "approved");
+      actions += '<button type="button" class="btn" data-alfa-order="'+req.id+'" data-action="'+(statusOnly ? 'status':'draft')+'" '+(enabled ? '' : 'disabled')+'>'+ (statusOnly ? 'Проверить в Альфе' : 'Передать поручение в Альфу')+'</button>';
+      if (!req.alfa_order) meta.push('<span>'+esc(state.treasury.alfa_payment_configured ? "Альфа API · платёжный доступ настроен локально" : "Альфа API · требуется платёжный доступ")+'</span>');
+    }
+    var files=(req.attachments || []).slice();
+    if(req.invoice_url && !files.some(f=>f.url===req.invoice_url)) files.unshift({name:"Счёт",url:req.invoice_url});
+    var clip='<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 13 7-7a3 3 0 0 1 4 4L9 20a5 5 0 0 1-7-7L13 2m-8 13 10-10"/></svg>';
+    var clipBtn='<button type="button" class="request-clip" data-clip="'+req.id+'" aria-label="'+(files.length?'Файлы счёта, '+files.length:'Прикрепить счёт')+'" title="'+(files.length?'Файлы счёта':'Прикрепить счёт')+'">'+clip+(files.length || '')+'</button>';
+    var fileMenu='<div class="request-files">'+files.map(f=>'<a href="'+esc(safeHref(f.url))+'" target="_blank" rel="noopener noreferrer">'+esc(f.name)+'</a>').join("")+
+      (canEdit ? '<label class="btn">Прикрепить счёт<input type="file" multiple hidden data-attach="'+req.id+'" accept=".pdf,.jpg,.jpeg,.png,.webp"></label>':'')+'</div>';
+    var dateLabel = paid ? 'Оплачено ' + dateShort(req.paid_at) : 'Срок ' + dateShort(req.due_date);
+    return '<article class="treasury-item compact-request' + (checked ? " selected" : "") + (registered ? " registered" : "") + '">' +
+      '<span class="treasury-pick">' + check + '</span>'+(files.length || canEdit ? clipBtn : '<span></span>')+'<details data-request="' + esc(req.id) + '"' +
+      (state.openRequests?.has(String(req.id)) ? ' open' : '') + '><summary>' +
+      '<span class="request-number">' + esc(req.number) + '</span><strong class="request-party">' + esc(req.counterparty) + '</strong>' +
+      '<span class="request-date">' + dateLabel + '</span><span class="request-status">' + (payBadge || badge) + '</span>' +
+      '<b class="request-sum">' + rub2(req.amount) + '</b><span class="request-chevron" aria-hidden="true">⌄</span></summary>' +
+      '<div class="request-detail">'+fileMenu+'<b>' + esc(req.counterparty) + '</b> · ' + esc(req.number) + ' · ' + dateLabel + (req.inn ? ' · ИНН ' + esc(req.inn) : '') + ' ' + badge + payBadge +
+      (req.purpose ? '<p>' + esc(req.purpose) + '</p>' : '') +
+      '<div class="treasury-meta">' + meta.join("") + '</div>' +
+      (req.note ? '<p>' + esc(req.note) + '</p>' : '') +
+      (req.created_by_name ? '<p class="treasury-author">' + esc(req.created_by_name) + '</p>' : '') +
+      '<div class="treasury-actions">' + actions + '</div></div></details></article>';
+
   }
 
   function renderTreasury() {
@@ -1392,8 +1576,8 @@
       bodyHtml +
       totalsBar +
       '<p class="card-note treasury-footnote">' + (isRegisters
-        ? "Реестр на оплату — документ РП-ГГГГ-NNNN по выбранным заявкам. После «Согласовать» статус — «согласован, к оплате в банке»; исполнение в банке делает отдельный агент в Chromium-Gost, приложение ничего не подписывает и не отправляет."
-        : "Кнопка «Оплатить» ставит заявку в очередь исполнителю: агент оплачивает её в Альфа-Бизнесе по УКЭП и возвращает статус (⏳ в очереди → ⚙️ исполняется → ✅ оплачено или ⚠️ ошибка). «Отметить оплаченной вручную» — бухгалтерская отметка без банка. Автосверка по выписке подтверждает оплату: сумма + контрагент/номер счёта.") + '</p>';
+        ? "Реестр на оплату — документ РП-ГГГГ-NNNN по выбранным заявкам. После «Согласовать» статус — «согласован, к оплате в банке»; поручение передаётся в Альфу отдельной кнопкой после подключения банковского доступа."
+        : "Кнопка «Оплатить» ставит заявку в очередь исполнителю: статус меняется после ответа исполнителя (⏳ в очереди → ⚙️ исполняется → ✅ оплачено или ⚠️ ошибка). «Отметить оплаченной вручную» — бухгалтерская отметка без банка. Автосверка по выписке подтверждает оплату: сумма + контрагент/номер счёта.") + '</p>';
 
     $$("[data-ttab]").forEach(function (b) {
       b.addEventListener("click", function () { state.treasuryTab = b.getAttribute("data-ttab"); renderTreasury(); });
@@ -1421,6 +1605,19 @@
     });
     var add = $("#treasury-new");
     if (add) add.addEventListener("click", function () { openTreasuryModal(null); });
+    $$("[data-alfa-order]").forEach(function (button) {
+      button.onclick = async function () {
+        var id=Number(button.dataset.alfaOrder), item=state.treasury.items.find(r=>r.id===id);
+        if (!item) return;
+        if (button.dataset.action==="draft" && !window.confirm("Передать в Альфа-Банк поручение на подпись? "+item.counterparty+" · "+rub2(item.amount)+" · "+item.bank_account)) return;
+        button.disabled=true;
+        try {
+          var result=await api("/api/treasury/"+id+"/alfa/"+button.dataset.action,{method:"POST"});
+          toast("Статус Альфа-Банка · "+result.bank_status);
+        } catch(e){ toast(e.message,true); }
+        await loadTreasury();
+      };
+    });
     $$("[data-tpayq]").forEach(function (b) {
       b.addEventListener("click", function () {
         var id = Number(b.getAttribute("data-tpayq"));
@@ -1468,6 +1665,24 @@
     $$("[data-trestore]").forEach(function (b) {
       b.addEventListener("click", function () { treasuryAction(b.getAttribute("data-trestore"), "restore"); });
     });
+    $$("[data-clip]").forEach(b=>b.onclick=()=>{
+      var el=b.parentElement.querySelector("details");
+      el.open=true;
+      var picker=el.querySelector("[data-attach]");
+      if(!el.querySelector(".request-files a") && picker) picker.click();
+    });
+    $$("[data-attach]").forEach(input=>input.onchange=async()=>{
+      var files=Array.from(input.files); if(!files.length)return;
+      try{
+        for(var f of files) await uploadInvoice(input.dataset.attach,f);
+        state.treasury=null;await loadTreasury();toast("Файлы счёта прикреплены");
+      }catch(e){toast(e.message,true);input.value="";}
+    });
+    if (!state.openRequests) state.openRequests = new Set();
+    $$("details[data-request]").forEach(el => el.addEventListener("toggle", () => {
+      if (!el.isConnected) return;
+      if (el.open) state.openRequests.add(el.dataset.request); else state.openRequests.delete(el.dataset.request);
+    }));
     $$("[data-tsel]").forEach(function (cb) {
       cb.addEventListener("change", function () {
         var id = Number(cb.getAttribute("data-tsel"));
@@ -1745,11 +1960,11 @@
             '<div class="field"><label>Проект</label><input name="project" list="treasury-projects" value="' + esc(item.project || "") + '" placeholder="Касимовская 31-2"><datalist id="treasury-projects">' + pOpts + '</datalist></div>' +
             '<div class="field"><label>Статья затрат</label><input name="expense_article" list="treasury-articles" value="' + esc(item.expense_article || "") + '" placeholder="Материалы"><datalist id="treasury-articles">' + aOpts + '</datalist></div>' +
             '<div class="field"><label>Счёт №</label><input name="invoice_number" value="' + esc(item.invoice_number || "") + '" placeholder="№ 14 от 31.10.2026"></div>' +
-            '<div class="field"><label>Ссылка на счёт</label><input name="invoice_url" type="url" value="' + esc(item.invoice_url || "") + '" placeholder="https://…"></div>' +
+            '<div class="field"><label>Ссылка на счёт</label><input name="invoice_url" type="url" value="' + esc((item.invoice_url || "").startsWith("/") ? "" : item.invoice_url || "") + '" placeholder="https://…"></div>' +
             '<div class="field"><label>Инициатор</label><input name="initiator" value="' + esc(item.initiator || (state.me ? state.me.name : "")) + '"></div>' +
             '<div class="field"><label>Приоритет</label><select name="priority"><option value="normal"' + (pr === "normal" ? " selected" : "") + '>Обычный</option><option value="high"' + (pr === "high" ? " selected" : "") + '>Срочный</option><option value="low"' + (pr === "low" ? " selected" : "") + '>Низкий</option></select></div>' +
             '<div class="field span-2"><label>Файл счёта (PDF, JPG, PNG — до 10 МБ)</label><input name="invoice_file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp">' +
-              (item.invoice_url ? '<div class="card-note">Текущий файл: <a href="' + safeHref(item.invoice_url) + '" target="_blank" rel="noopener noreferrer">открыть</a> (новый заменит его)</div>' : "") + '</div>' +
+              (item.invoice_url ? '<div class="card-note">Текущий файл: <a href="' + safeHref(item.invoice_url) + '" target="_blank" rel="noopener noreferrer">открыть</a></div>' : "") + '</div>' +
             '<div class="field span-2"><label>Назначение</label><textarea name="purpose" rows="2" placeholder="За что платим">' + esc(item.purpose || "") + '</textarea></div>' +
             '<div class="field span-2"><label>Комментарий</label><textarea name="note" rows="2">' + esc(item.note || "") + '</textarea></div>' +
           '</div>' +
@@ -1773,7 +1988,7 @@
         project: el.namedItem("project").value.trim(),
         expense_article: el.namedItem("expense_article").value.trim(),
         invoice_number: el.namedItem("invoice_number").value.trim(),
-        invoice_url: el.namedItem("invoice_url").value.trim(),
+        invoice_url: el.namedItem("invoice_url").value.trim() || ((item.invoice_url || "").startsWith("/") ? item.invoice_url : ""),
         bank_bic: el.namedItem("bank_bic").value.trim(),
         bank_account: el.namedItem("bank_account").value.trim(),
         bank_name: el.namedItem("bank_name").value.trim(),
@@ -1789,21 +2004,17 @@
       submit.disabled = true;
       var fileInput = el.namedItem("invoice_file");
       var file = fileInput && fileInput.files && fileInput.files[0];
+      if (payload.invoice_number && !file && !item.invoice_url && !item.attachments?.length) {
+        $("#treasury-error").textContent = "Прикрепите файл счёта с указанным номером.";
+        submit.disabled = false;
+        return;
+      }
       api(item.id ? "/api/treasury/" + item.id : "/api/treasury", { method: item.id ? "PATCH" : "POST", body: payload })
         .then(function (res) {
           var reqId = (res && res.request && res.request.id) || item.id;
           if (!file || !reqId) return null;
-          var fd = new FormData();
-          fd.append("file", file);
-          return fetch("/api/treasury/" + reqId + "/invoice", {
-            method: "POST",
-            credentials: "same-origin",
-            headers: { "X-CSRF-Token": cookie("fin_csrf") },
-            body: fd
-          }).then(function (r) {
-            if (!r.ok) throw new Error("Файл не загрузился (код " + r.status + ")");
-            return r.json();
-          });
+          item.id=reqId;
+          return uploadInvoice(reqId,file);
         })
         .then(function () { closeModal(); state.treasury = null; return loadTreasury(); })
         .then(function () { toast(item.id ? "Заявка обновлена" : "Заявка создана" + (file ? " · файл счёта прикреплён" : "")); })
@@ -2059,10 +2270,10 @@
   function renderMarketing() {
     var channels = [
       ["Сайт и лендинг «Аренда техники с экипажем»", "входящие заявки", "агент готовит тексты и кейсы"],
-      ["Авито / Профи / Юла", "быстрые лиды", "агент обновляет объявления и отвечает шаблоном"],
+      ["Авито / Профи / Юла", "быстрые лиды", "план подключения: объявления и обращения; обмен здесь не подтверждён"],
       ["Яндекс.Карты / 2ГИС", "локальный спрос", "агент следит за отзывами и рейтингом"],
       ["Контент и кейсы", "доверие", "агент пишет кейс по закрытой сделке"],
-      ["Тендерные площадки", "крупные контракты", "агент отслеживает закупки по кодам ОКПД"],
+      ["Тендерные площадки", "крупные контракты", "внешний мониторинг; журнал загрузок на платформу не подключён"],
       ["Email и Telegram по базе", "возврат спроса", "человек отправляет после «да»"]
     ];
     var rows = channels.map(function (c) {
@@ -2160,8 +2371,17 @@
       '<h3 style="font-size:17px">Формула эффекта: считаем на уровне процесса</h3></div></div>' +
       '<p style="font-size:14px">Эффект = (цена единицы <b>до</b> − цена <b>после</b>) × объём − затраты на запуск. ' +
       'В цену «после» входят проверка человеком и исправление ошибок — иначе эффект завышен.<br>' +
-      'Пример: реестр месяца 30 мин × 12 = 6 ч/год; после — 2 мин + проверка 10 мин; экономия ≈ 4,6 ч/мес.</p></article>';
+      'Пример: реестр месяца 30 мин × 12 = 6 ч/год; после — 12 мин × 12 = 2,4 ч/год; экономия 3,6 ч/год (18 мин/мес.).</p></article>';
     $("#view").innerHTML = html;
+    if (state.me && state.me.role === "owner" && window.AIResultOrg) {
+      window.AIResultOrg.mount($("#view"), function (draft) {
+        if (state.chatBusy) { toast("Дождитесь завершения текущего запроса", true); return; }
+        state.activeThread = null;
+        state.messages = [];
+        state.agentDraft = draft;
+        navTo("chat");
+      });
+    }
   }
 
   function renderGrowth() {
@@ -2401,6 +2621,13 @@
       }).catch(function (err) { toast(err.message, true); });
     });
     var input = $("#chat-input");
+    if (state.agentDraft) {
+      input.value = state.agentDraft;
+      state.agentDraft = null;
+      input.dispatchEvent(new Event("input"));
+      input.style.height = Math.min(140, input.scrollHeight) + "px";
+      input.setSelectionRange(0, 0);
+    }
     var send = $("#send-btn");
     send.addEventListener("click", sendChat);
     input.addEventListener("keydown", function (e) {
@@ -2575,7 +2802,7 @@
   function openInviteModal() {
     var html = '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px"><h3>Пригласить сотрудника</h3><button class="icon-btn" type="button" data-close-modal><svg class="icon"><use href="#i-close"/></svg></button></div>' +
       '<p>Создайте одноразовую ссылку. Передайте её сотруднику лично — по ней он задаст пароль.</p>' +
-      '<form id="invite-form"><div class="field"><label>Email</label><input name="email" type="email" required placeholder="name@company.ru"></div>' +
+      '<form id="invite-form"><div class="field"><label>Email</label><input name="email" type="email" required placeholder="<EMAIL>"></div>' +
       '<div class="field"><label>Имя</label><input name="name" required placeholder="Имя Фамилия"></div>' +
       '<div class="field"><label>Ставка, ₽/час</label><input name="hourly_rate" type="number" min="0" step="0.01" placeholder="0"></div><div class="field"><label>Роль</label><select name="role"><option value="viewer">Наблюдатель</option><option value="driver">Машинист</option><option value="logist">Логист</option><option value="accountant">Бухгалтер</option><option value="owner">Владелец</option></select></div>' +
       '<div class="form-error" id="invite-error"></div><div class="form-actions"><button type="button" class="btn" data-close-modal>Отмена</button><button type="submit" class="btn btn-primary">Создать ссылку</button></div></form>';
@@ -2613,7 +2840,7 @@
     var html = '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px"><h3>' + (u ? "Изменить сотрудника" : "Новый сотрудник") + '</h3><button class="icon-btn" type="button" data-close-modal><svg class="icon"><use href="#i-close"/></svg></button></div>' +
       '<p>Доступ к финансовым данным. Пароль передайте лично; после входа сотрудник сменит его.</p>' +
       '<form id="user-form">' +
-      (u ? "" : '<div class="field"><label>Email</label><input name="email" type="email" required placeholder="name@company.ru"></div>') +
+      (u ? "" : '<div class="field"><label>Email</label><input name="email" type="email" required placeholder="<EMAIL>"></div>') +
       '<div class="field"><label>Имя</label><input name="name" required value="' + (u ? esc(u.name) : "") + '" placeholder="Имя Фамилия"></div>' +
       '<div class="field"><label>Ставка, ₽/час</label><input name="hourly_rate" type="number" min="0" step="0.01" value="' + (u && u.hourly_rate ? u.hourly_rate : "") + '"></div><div class="field"><label>Роль</label><select name="role"><option value="viewer"' + (u && u.role === "viewer" ? " selected" : "") + '>Наблюдатель</option><option value="driver"' + (u && u.role === "driver" ? " selected" : "") + '>Машинист</option><option value="logist"' + (u && u.role === "logist" ? " selected" : "") + '>Логист</option><option value="accountant"' + (u && u.role === "accountant" ? " selected" : "") + '>Бухгалтер</option><option value="owner"' + (u && u.role === "owner" ? " selected" : "") + '>Владелец</option></select></div>' +
       (u ? '<div class="field"><label>Статус</label><select name="active"><option value="1"' + (u.is_active ? " selected" : "") + '>Активен</option><option value="0"' + (!u.is_active ? " selected" : "") + '>Отключён</option></select></div>' : '<div class="field"><label>Пароль</label><input name="password" type="password" minlength="10" required placeholder="Минимум 10 символов"><div class="hint">Буквы и цифры. Сотрудник сменит при первом входе.</div></div>') +
@@ -2666,9 +2893,50 @@
     });
   }
 
+  async function showDevices() {
+    closeMenus();
+    var box = openModal('<button class="btn" type="button" id="devices-close" style="float:right">Закрыть</button><h3>Мои устройства</h3><p>Загружаем сеансы…</p>');
+    box.querySelector("#devices-close").onclick = closeModal;
+    var status = box.querySelector("p");
+    try {
+      var result = await api("/api/me/sessions");
+      status.textContent = "Каждая строка — отдельный вход. Завершение сеанса потребует повторного входа в этом браузере.";
+      result.devices.forEach(function (item) {
+        var agent = item.agent || "";
+        var os = /iPhone|iPad|Android|Windows|Macintosh|Linux/.exec(agent);
+        var browser = /Edg/.test(agent) ? "Edge" : /Firefox|FxiOS/.test(agent) ? "Firefox" :
+          /Chrome|CriOS/.test(agent) ? "Chrome" : /Safari/.test(agent) ? "Safari" : "Браузер";
+        var row = document.createElement("section");
+        row.style.cssText = "border-top:1px solid var(--line);padding:14px 0";
+        var name = document.createElement("strong");
+        name.textContent = browser + (os ? " · " + os[0] : "") + (item.current ? " · Этот сеанс" : "");
+        row.appendChild(name);
+        var dates = document.createElement("p");
+        dates.textContent = "Вход " + new Date(item.created).toLocaleString("ru-RU") +
+          " · до " + new Date(item.expires * 1000).toLocaleString("ru-RU");
+        row.appendChild(dates);
+        var btn = document.createElement("button");
+        btn.className = "btn";
+        btn.type = "button";
+        btn.textContent = item.current ? "Выйти здесь" : "Завершить сеанс";
+        btn.onclick = item.current ? logout : async function () {
+          if (!window.confirm("Завершить сеанс " + name.textContent + "?")) return;
+          btn.disabled = true;
+          try {
+            await api("/api/me/sessions/" + encodeURIComponent(item.id), {method:"DELETE"});
+            row.remove();
+            toast("Сеанс завершён");
+          } catch (err) { btn.disabled = false; toast(err.message, true); }
+        };
+        row.appendChild(btn);
+        box.appendChild(row);
+      });
+    } catch (err) { status.textContent = err.message; }
+  }
+
   function logout() {
     api("/api/logout", { method: "POST" }).then(function () { window.location.href = "/login"; })
-      .catch(function () { window.location.href = "/login"; });
+      .catch(function () { toast("Выход не подтверждён. Проверьте соединение и повторите.", true); });
   }
 
   /* ================= SW / install ================= */
@@ -2704,7 +2972,7 @@
     var hash = window.location.hash.replace(/^#\/?/, "");
     var page = hash.split("?")[0] || "pulse";
     // «Агенты» и «Развитие» — вне общей маршрутизации: раньше падали в «Пульс»
-    if (page === "agents") { state.page = "agents"; try { setActive(page); renderShellTitle(page); } catch (e) {} renderAgents(); return; }
+    if (page === "agents" && state.me && state.me.role !== "driver") { state.page = "agents"; try { setActive(page); renderShellTitle(page); } catch (e) {} renderAgents(); return; }
     if (page === "growth") { state.page = "growth"; try { setActive(page); renderShellTitle(page); } catch (e) {} renderGrowth(); return; }
     if (page === "marketing") { state.page = "marketing"; try { setActive(page); renderShellTitle(page); } catch (e) {} renderMarketing(); return; }
     if (page === "sales") { state.page = "sales"; try { setActive(page); renderShellTitle(page); } catch (e) {} renderSales(); return; }
@@ -2722,6 +2990,12 @@
   }
 
   function bindChrome() {
+    $("#section-search").addEventListener("input", function (event) {
+      var query = event.target.value.trim().toLocaleLowerCase("ru");
+      $("#main-nav a").forEach(function (link) {
+        link.classList.toggle("section-filtered", !link.textContent.toLocaleLowerCase("ru").includes(query));
+      });
+    });
 
     $("#menu-btn").addEventListener("click", function () {
       $("#sidebar").classList.add("open");
@@ -2748,22 +3022,41 @@
       closeMenus();
       applyTheme(document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light");
     });
+    var devicesButton = $("#menu-devices");
+    if (devicesButton) devicesButton.addEventListener("click", showDevices);
     $("#menu-logout").addEventListener("click", logout);
     var sync = $("#sync-btn");
     if (sync) sync.addEventListener("click", function () {
       if (!confirm("Синхронизировать ОСВ и банковскую выписку? Это только чтение.")) return;
       sync.disabled = true;
       toast("Синхронизация ОСВ и банка…");
-      api("/api/sync", { method: "POST" }).then(function (r) {
+      function waitForCollector(job, until) {
+        return api("/api/sync/status/" + encodeURIComponent(job)).then(function (result) {
+          if (result.state !== "queued" && result.state !== "running") return result;
+          if (Date.now() >= until) return result;
+          return new Promise(function (resolve) { setTimeout(resolve, 5000); })
+            .then(function () { return waitForCollector(job, until); });
+        });
+      }
+      api("/api/sync", { method: "POST" }).then(function (result) {
+        if (!result.job) return result;
+        toast("Запрос принят. Ожидаем выгрузку с офисного Mac.");
+        return waitForCollector(result.job, Date.now() + 10 * 60000);
+      }).then(function (result) {
+        if (result.state === "queued" || result.state === "running") {
+          toast("Запрос остаётся в работе. Получение данных пока не подтверждено.");
+          return;
+        }
         return loadSnapshot().then(function () {
           if (state.page === "treasury") { state.treasury = null; return loadTreasury(); }
-          return r;
+        }).then(function () {
+          if (result.state === "failed") return toast("Сборщик не передал ни одного файла.", true);
+          if (result.state === "partial") return toast("Частичная загрузка. Сервер принял файлов: " + result.files.length + " из 5.", true);
+          if (result.results && Object.values(result.results).some(function (r) { return !r.ok; }))
+            return toast("Один из источников не обновился.", true);
+          toast("Загрузка завершена. Даты источников указаны в отчёте.");
         });
-      }).then(function (r) {
-        var n = r && r.matched ? r.matched.length : 0;
-        toast(n ? ("ОСВ и банк обновлены; оплачено по выписке: " + n) : "ОСВ и банк обновлены");
-        sync.disabled = false;
-      }).catch(function (err) { toast(err.message, true); sync.disabled = false; });
+      }).catch(function (err) { toast(err.message, true); }).finally(function () { sync.disabled = false; });
     });
     window.addEventListener("hashchange", route);
     window.addEventListener("beforeinstallprompt", function (e) {
@@ -2842,6 +3135,7 @@
     api("/api/me").then(function (data) {
       state.me = data.user;
       state.syncEnabled = data.sync_enabled !== false;
+      state.remoteSync = data.remote_sync_enabled === true;
       renderUser();
       bindChrome();
       registerSW();

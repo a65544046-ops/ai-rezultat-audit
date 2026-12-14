@@ -84,7 +84,7 @@ def parse_ts(value: Any) -> datetime | None:
     text = str(value).strip()
     try:
         if len(text) == 10:  # только дата ГГГГ-ММ-ДД
-            return datetime.fromisoformat(text).replace(tzinfo=timezone.utc)
+            return datetime.fromisoformat(text).replace(tzinfo=MSK).astimezone(timezone.utc)
         dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
@@ -99,6 +99,11 @@ def age_hours(value: Any, now: datetime | None = None) -> float | None:
         return None
     now = now or datetime.now(timezone.utc)
     return round((now - dt).total_seconds() / 3600.0, 1)
+
+
+def is_today(value: Any, now: datetime) -> bool:
+    stamp = parse_ts(value)
+    return bool(stamp and stamp <= now and stamp.astimezone(MSK).date() == now.astimezone(MSK).date())
 
 
 def age_text(hours: float | None) -> str:
@@ -132,6 +137,26 @@ def rub_text(value: Any) -> str:
     return f"{text}\u00a0₽"
 
 
+def direct_balances(report: dict, now: datetime) -> dict:
+    accounts = []
+    for key, title in (("alfa", "Альфа-Банк"), ("vtb", "ВТБ")):
+        row = (report.get("banks") or {}).get(key) or {}
+        ts = parse_ts(row.get("as_of"))
+        fresh = ts and 0 <= (now - ts).total_seconds() <= 1800
+        confirmed = row.get("amount") is not None and bool(fresh)
+        status = row.get("status") or "Ожидается первый ответ банка"
+        if row.get("amount") is not None and not fresh:
+            status = "Истёк срок актуальности банковского остатка"
+        accounts.append(dict(bank=title, amount=row.get("amount") if confirmed else None,
+                             confirmed=confirmed, as_of=row.get("as_of"), checked_at=row.get("checked_at"),
+                             source=row.get("source"), status=status))
+    complete = all(a["confirmed"] for a in accounts)
+    return dict(known=complete, amount=round(sum(a["amount"] for a in accounts), 2) if complete else None,
+                accounts=accounts, stale=not complete, as_of=min(a["as_of"] for a in accounts) if complete else None,
+                source="Прямое обновление из банков", error="" if complete else "Ожидается подтверждение обоих банков",
+                age_text="", note="", unconfirmed_total=0)
+
+
 def _bank_balance(cash_actual: dict[str, Any], context: dict[str, Any],
                   now: datetime) -> dict[str, Any]:
     """Последний известный остаток банка.
@@ -149,27 +174,29 @@ def _bank_balance(cash_actual: dict[str, Any], context: dict[str, Any],
         alfa = num(cash_actual.get("alfa"))
         vtb = num(cash_actual.get("vtb"))
         total = num(cash_actual.get("total"))
-        if not total:
-            total = alfa + vtb
         as_of = str(cash_actual.get("as_of"))
         accounts = []
         if "alfa" in cash_actual:
             accounts.append({"bank": "АО «АЛЬФА-БАНК»", "amount": round(alfa, 2),
                              "as_of": cash_actual.get("alfa_as_of") or as_of,
-                             "confirmed": bool(cash_actual.get("alfa_confirmed", True))})
+                             "confirmed": cash_actual.get("alfa_confirmed", True) is True})
         if "vtb" in cash_actual:
             accounts.append({"bank": "Банк ВТБ (ПАО)", "amount": round(vtb, 2),
                              "as_of": cash_actual.get("vtb_as_of") or as_of,
-                             "confirmed": bool(cash_actual.get("vtb_confirmed", False))})
+                             "confirmed": cash_actual.get("vtb_confirmed", False) is True})
         unconfirmed = round(sum(a["amount"] for a in accounts if not a["confirmed"]), 2)
+        confirmed = [a for a in accounts if a["confirmed"]]
+        if accounts:
+            total = sum(a["amount"] for a in confirmed)
+        complete = all(a["confirmed"] and is_today(a["as_of"], now) for a in accounts)
         hours = age_hours(as_of, now)
         result.update({
-            "known": True, "amount": round(total, 2), "as_of": as_of,
+            "known": bool(confirmed) if accounts else cash_actual.get("total") is not None, "amount": round(total, 2), "as_of": as_of,
             "source": str(cash_actual.get("source") or "Выписка банка (cash_actual.json)"),
             "note": str(cash_actual.get("note") or ""),
             "accounts": accounts,
             "unconfirmed_total": unconfirmed,
-            "stale": hours is not None and hours > STALE_HOURS,
+            "stale": not is_today(as_of, now) or not complete,
             "stale_days": int(hours // 24) if hours is not None else None,
             "age_hours": hours, "age_text": age_text(hours),
         })
@@ -184,7 +211,7 @@ def _bank_balance(cash_actual: dict[str, Any], context: dict[str, Any],
     found = []
     for item in ((context.get("bank") or {}).get("accounts") or []):
         balance = num(item.get("balance"))
-        if item.get("integrated") and balance > 0 and item.get("last_sync"):
+        if item.get("integrated") and item.get("balance") is not None and item.get("last_sync"):
             found.append({
                 "bank": str(item.get("bank") or ""),
                 "amount": round(balance, 2),
@@ -199,7 +226,7 @@ def _bank_balance(cash_actual: dict[str, Any], context: dict[str, Any],
             "as_of": as_of,
             "source": "Контур (context.json, остаток счёта)",
             "accounts": found,
-            "stale": hours is not None and hours > STALE_HOURS,
+            "stale": not all(is_today(x["as_of"], now) for x in found),
             "stale_days": int(hours // 24) if hours is not None else None,
             "age_hours": hours, "age_text": age_text(hours),
             "error": f"Остаток банка на {fmt_date(as_of)} — возраст {age_text(hours)}",
@@ -224,10 +251,10 @@ def _money_block(cash_osv: float, osv: dict[str, Any], bank: dict[str, Any]) -> 
         "period": osv.get("period"),
     }
     bank_block = dict(bank)
-    bank_block["label"] = "По банку (последняя выписка)"
+    bank_block["label"] = "По данным банков"
     diff = None
     diff_text = ""
-    if accounting_known and bank.get("known"):
+    if accounting_known and bank.get("known") and not bank.get("stale"):
         diff = round(cash_osv - num(bank.get("amount")), 2)
         if abs(diff) <= 1:
             diff_text = "Остатки совпадают (расхождение ≤ 1 ₽)."
@@ -237,6 +264,8 @@ def _money_block(cash_osv: float, osv: dict[str, Any], bank: dict[str, Any]) -> 
         else:
             diff_text = (f"По банку больше, чем в учёте, на {rub_text(abs(diff))} — "
                          "в учёте не отражены поступления.")
+    elif accounting_known and bank.get("stale"):
+        diff_text = "Для сверки нужны подтверждённые остатки всех банков на дату ОСВ."
     elif not bank.get("known"):
         diff_text = "Расхождение не считается: нет подтверждённого остатка банка."
     else:
@@ -253,13 +282,64 @@ def _money_block(cash_osv: float, osv: dict[str, Any], bank: dict[str, Any]) -> 
     }
 
 
+def source_context(context, osv, ens, bank, now, exchange=None):
+    """Use dated evidence from each service; the static inventory supplies labels."""
+    sections = read_json(config.DATA_DIR / "evrika-sections.json", {}) or {}
+    checks = sections.get("service_readings") or {}
+    period = osv.get("period")
+    through = osv.get("report_through") or ((period.get("to") or period.get("end")) if isinstance(period, dict) else None)
+    sources = []
+    for original in context.get("sources", []):
+        src = dict(original)
+        key = src.get("id")
+        checked = as_of = src.get("last_sync")
+        reason = "Последнее подтверждение из реестра подключений"
+        valid = src.get("status") == "live"
+        failed = src.get("status") == "missing"
+        if key == "evrika":
+            checked, as_of = osv.get("synced_at"), through
+            valid = bool(osv.get("accounts")) and bool(as_of)
+            reason = "ОСВ, конец периода " + fmt_date(as_of)
+        elif key == "extern":
+            readings = [x.get("synced_at") for x in (ens,) if x.get("inn") == config.COMPANY_INN
+                        and (x.get("items") or x.get("balance") is not None) and parse_ts(x.get("synced_at"))]
+            checked = as_of = max(readings, key=parse_ts, default=None)
+            valid = bool(checked)
+            reason = "Получен ответ кабинета организации" if valid else "Датированный ответ кабинета не получен"
+        elif key == "ens":
+            checked, as_of = ens.get("synced_at"), ens.get("as_of")
+            valid = ens.get("inn") == config.COMPANY_INN and ens.get("balance") is not None and bool(as_of)
+            reason = "Сальдо по данным ФНС на " + fmt_date(as_of)
+        elif key in ("bank", "vtb"):
+            record = ((exchange or {}).get("banks") or {}).get("alfa" if key == "bank" else "vtb") or {}
+            src["name"] = ("Альфа-Банк" if key == "bank" else "ВТБ") + " · обмен с Контуром"
+            checked, as_of = (exchange or {}).get("checked_at"), record.get("last_sync")
+            valid = record.get("enabled") is True and not record.get("problem") and bool(as_of)
+            failed = bool(record) and not valid
+            reason = ("Обмен включён, обновление " + fmt_datetime(as_of) if valid else
+                      "Обмен выключен" if record.get("enabled") is False else "Нет подтверждения обмена")
+        elif key in checks:
+            check = checks[key]
+            checked = check.get("checked_at")
+            valid = check.get("ok") is True
+            if valid:
+                as_of = checked
+            reason = check["label"] if valid else "При проверке данные кабинета не получены"
+        current = valid and is_today(checked, now) and is_today(as_of, now)
+        src.update(status="live" if current else "missing" if failed else "partial", last_sync=checked,
+                   data_as_of=as_of, detail=reason)
+        sources.append(src)
+    return dict(context, sources=sources, nds=checks.get("ndsplus", {}))
+
+
 def _freshness(osv: dict[str, Any], context: dict[str, Any],
                bank_ops: dict[str, Any], cash_actual: dict[str, Any],
-               now: datetime) -> dict[str, Any]:
-    """Свежесть источников: любой старше 24 ч → плашка «данные устарели с <дата>»."""
+               now: datetime, documents: dict[str, Any] | None = None,
+               details: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Свежесть источников: проверяем календарную дату в Москве."""
     items: list[dict[str, Any]] = []
 
-    def add(sid: str, label: str, synced_at: Any, content_as_of: Any, note: str = "") -> None:
+    def add(sid: str, label: str, synced_at: Any, content_as_of: Any, note: str = "", require_content: bool = False) -> None:
         synced_dt = parse_ts(synced_at)
         content_dt = parse_ts(content_as_of)
         stamps = [dt for dt in (synced_dt, content_dt) if dt is not None]
@@ -275,31 +355,70 @@ def _freshness(osv: dict[str, Any], context: dict[str, Any],
             "age_hours": hours,
             "age_text": age_text(hours),
             "known": hours is not None,
-            "stale": hours is not None and hours > STALE_HOURS,
+            "stale": not is_today(synced_at, now) or ((require_content or content_as_of is not None) and not is_today(content_as_of, now)),
             "note": note,
         })
 
-    add("osv", "ОСВ (Контур.Эврика)", osv.get("synced_at"), None)
+    period = osv.get("period")
+    through = osv.get("report_through")
+    if not through and isinstance(period, dict):
+        through = period.get("end") or period.get("to") or period.get("date_to")
+    add("osv", "ОСВ (Контур.Эврика)", osv.get("synced_at"), through,
+        "Проверяются дата получения и последний день отчёта.", require_content=True)
+    for key, title in (("creditors", "Поставщики и авансы · 60"), ("debtors", "Покупатели · 62 Дт"), ("credit_62", "Покупатели · 62 Кт")):
+        detail = (details or {}).get("debtors" if key == "credit_62" else key) or {}
+        add(key, title, detail.get("synced_at"), detail.get("report_through") or detail.get("as_of"),
+            "Расшифровка по контрагентам.", require_content=True)
+        number = "60" if key == "creditors" else "62"
+        row = (osv.get("accounts") or {}).get(number) or {}
+        if key == "creditors":
+            pairs = [(detail.get("debit_balance"), row.get("outgoing_debit")),
+                     (detail.get("credit_balance"), row.get("outgoing_credit"))]
+        elif key == "credit_62":
+            credits = detail.get("credit_items")
+            total = sum(num(x["credit"]) for x in credits) if isinstance(credits, list) and all(
+                isinstance(x, dict) and type(x.get("credit")) in (int, float) for x in credits) else None
+            pairs = [(total, row.get("outgoing_credit"))]
+        else:
+            rows = detail.get("items")
+            total = sum(num(x["debit"]) for x in rows) if isinstance(rows, list) and all(
+                isinstance(x, dict) and type(x.get("debit")) in (float, int) for x in rows) else None
+            pairs = [(total, row.get("outgoing_debit"))]
+        try:
+            agrees = all(left is not None and right is not None
+                         and round(float(left), 2) == round(float(right), 2) for left, right in pairs)
+        except (TypeError, ValueError, OverflowError):
+            agrees = False
+        if not agrees or items[0]["stale"]:
+            items[-1]["stale"] = True
+            items[-1]["note"] += " Сверка с ОСВ за сегодня не подтверждена."
     ctx_sources = context.get("sources") or []
-    ctx_content = max(
-        (str(src.get("last_sync")) for src in ctx_sources if src.get("last_sync")),
-        default=None,
-    )
-    add("context", "Контекст сервисов Контура", context.get("synced_at"), ctx_content,
-        "Файл могли перезаписать позже; берём более старую из дат: сборки и данных источников.")
+    # The directory lists services. Each mutable source has its own check below.
+    for src in ctx_sources:
+        add("context_" + str(src.get("id") or src.get("name")), str(src.get("name") or "Сервис Контура"),
+            src.get("last_sync"), src.get("data_as_of"), src.get("detail", ""))
+        if src.get("status") != "live":
+            items[-1]["stale"] = True
+    add("documents", "Архив документов", (documents or {}).get("synced_at"), None)
     ops = bank_ops.get("items") or []
     last_op = max((str(op.get("date"))[:10] for op in ops if op.get("date")), default=None)
-    add("bank_operations", "Выписка банка", bank_ops.get("synced_at"), last_op,
-        "Свежесть по дате последней операции: synced_at файла может быть новее самих данных.")
+    add("bank_operations", "Журнал операций Эврики", bank_ops.get("synced_at"), (bank_ops.get("period") or {}).get("to", "")[:10],
+        "Последняя операция " + str(last_op or "не получена") + ". Проверен период журнала Эврики.", require_content=True)
     add("cash_actual", "Остаток банка (выписка)", cash_actual.get("as_of"), cash_actual.get("as_of"))
+
+    for key, label in (("alfa", "Альфа-Банк"), ("vtb", "ВТБ")):
+        if key in cash_actual:
+            confirmed = cash_actual.get(key + "_confirmed", key == "alfa") is True
+            add("balance_" + key, label, cash_actual.get(key + "_as_of") or cash_actual.get("as_of"),
+                (cash_actual.get(key + "_as_of") or cash_actual.get("as_of")) if confirmed else None,
+                require_content=True)
 
     stale = [x for x in items if x["stale"]]
     oldest = max(stale, key=lambda x: x["age_hours"] or 0) if stale else None
     banner = ""
     if stale:
-        labels = ", ".join(f"{x['label']} — {x['age_text'].rstrip('.')}" for x in stale)
-        banner = (f"Данные устарели с {fmt_date(oldest['effective_at'])}: {labels}. "
-                  "Обновите источники (ОСВ, выписку банка, контекст).")
+        labels = ", ".join(x["label"] for x in stale)
+        banner = f"Нет подтверждения за {fmt_date(now)}: {labels}."
     return {
         "checked_at": now.astimezone(MSK).isoformat(timespec="seconds"),
         "threshold_hours": STALE_HOURS,
@@ -356,6 +475,10 @@ def build_reports(*, accounts: dict[str, Any], metrics: dict[str, Any],
     def item(label: str, amount: float, source: str, missing: bool = False) -> dict[str, Any]:
         return {"label": label, "amount": round(amount, 2), "source": source, "missing": missing}
 
+    def ending(label: str, number: str, side: str, source: str) -> dict[str, Any]:
+        value = (accounts.get(number) or {}).get("outgoing_" + side)
+        return item(label, num(value), source, value is None)
+
     assets = [
         item("Основные средства", _balance(accounts, "01"), "01"),
         item("Амортизация ОС (минус)", _balance(accounts, "02"), "02"),
@@ -367,14 +490,14 @@ def build_reports(*, accounts: dict[str, Any], metrics: dict[str, Any],
         item("Касса", _balance(accounts, "50"), "50", "50" not in accounts),
         item("Расчётные счета", _balance(accounts, "51"), "51"),
         item("Спецсчета", _balance(accounts, "55"), "55", "55" not in accounts),
-        item("Авансы поставщикам (60 Дт)", num(creditors.get("debit_balance")), "60 Дт", "60" not in accounts),
-        item("Дебиторка покупателей (62 Дт)", num(metrics.get("ar_debit")), "62 Дт"),
+        ending("Авансы поставщикам (60 Дт)", "60", "debit", "60 Дт"),
+        ending("Дебиторка покупателей (62 Дт)", "62", "debit", "62 Дт"),
         item("Авансы сотрудникам (70 Дт)", max(0.0, _balance(accounts, "70")), "70"),
         item("Прочие дебиторы (76 Дт)", max(0.0, _balance(accounts, "76")), "76"),
     ]
     liabilities = [
-        item("Поставщики (60 Кт)", num(creditors.get("credit_balance")), "60 Кт", "60" not in accounts),
-        item("Займы и взнос в УК (62 Кт)", num(loans.get("total_62_credit")) or num(metrics.get("ar_credit")), "62 Кт"),
+        ending("Поставщики (60 Кт)", "60", "credit", "60 Кт"),
+        ending("Кредитовое сальдо расчётов (62 Кт)", "62", "credit", "62 Кт"),
         item("Займы (66)", _balance(accounts, "66"), "66", "66" not in accounts),
         item("Займы (67)", _balance(accounts, "67"), "67", "67" not in accounts),
         item("Налоги (68 Кт)", max(0.0, -_balance(accounts, "68")), "68"),
@@ -466,14 +589,22 @@ def account(accounts: dict[str, Any], number: str) -> dict[str, Any]:
     }
 
 
+def _account_details() -> dict[str, Any]:
+    return {name: read_json(config.DATA_DIR / (name + ".json"), {}) or {}
+            for name in ("creditors", "debtors", "loans")}
+
+
 def build_snapshot() -> dict[str, Any]:
     osv = read_json(config.DATA_DIR / "osv.json", {}) or {}
     context = read_json(config.DATA_DIR / "context.json", {}) or {}
     documents = read_json(config.DATA_DIR / "documents.json", {}) or {}
-    creditors = read_json(config.DATA_DIR / "creditors.json", {}) or {}
-    loans = read_json(config.DATA_DIR / "loans.json", {}) or {}
+    details = _account_details()
+    creditors = details["creditors"]
+    loans = details["loans"]
     bank_ops = read_json(config.DATA_DIR / "bank_operations.json", {}) or {}
-    cash_actual = read_json(config.DATA_DIR / "cash_actual.json", {}) or {}
+    direct = read_json(config.DATA_DIR / "direct_bank.json", {}) or {}
+    cash_actual = {}
+    ens_report = read_json(config.DATA_DIR / "ens_balance.json", {}) or {}
     audit = read_json(AUDIT_PATH, {}) or {}
     accounts = osv.get("accounts") or {}
     m = osv.get("metrics") or {}
@@ -482,18 +613,25 @@ def build_snapshot() -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     # ОСВ 51 — остаток «по учёту». Для «Денег» показываем ОБА остатка: учёт и банк.
     # ОСВ не подменяет банк; если банка нет — честно «нет данных».
-    bank = _bank_balance(cash_actual, context, now)
+    bank = direct_balances(direct, now)
+    for key, item in zip(("alfa", "vtb"), bank["accounts"]):
+        cash_actual[key + "_confirmed"] = item["confirmed"]
+        if item["confirmed"]:
+            cash_actual[key] = item["amount"]
+            cash_actual[key + "_as_of"] = item["as_of"]
+    cash_actual.update(as_of=bank["as_of"], total=bank["amount"], source=bank["source"])
     cash = num(bank.get("amount"))
     cash_confirmed = bool(bank.get("known") and not bank.get("stale"))
     cash_as_of = bank.get("as_of")
     cash_stale_days = bank.get("stale_days")
     cash_error = str(bank.get("error") or "")
     money = _money_block(cash_osv, osv, bank)
-    freshness = _freshness(osv, context, bank_ops, cash_actual, now)
-    ar_debit = num(m.get("ar_debit"))
-    ar_credit = num(m.get("ar_credit"))
-    ap_debit = num(m.get("ap_debit"))
-    ap_credit = num(m.get("ap_credit"))
+    context = source_context(context, osv, ens_report, bank, now, bank_ops.get("exchange"))
+    freshness = _freshness(osv, context, bank_ops, cash_actual, now, documents, details)
+    ar_debit = num_or(accounts.get("62") or {}, "outgoing_debit", num(m.get("ar_debit")))
+    ar_credit = num_or(accounts.get("62") or {}, "outgoing_credit", num(m.get("ar_credit")))
+    ap_debit = num_or(accounts.get("60") or {}, "outgoing_debit", num(m.get("ap_debit")))
+    ap_credit = num_or(accounts.get("60") or {}, "outgoing_credit", num(m.get("ap_credit")))
     vat = num(m.get("vat_payable"))
     ndfl = num(m.get("ndfl_payable"))
     contrib = num(m.get("contrib_payable"))
@@ -520,7 +658,7 @@ def build_snapshot() -> dict[str, Any]:
         "revenue_net": revenue_net - old["revenue_net"],
         "revenue_vat": revenue_vat - old["revenue_vat"],
         "ar": ar_debit - old["ar"],
-        "cash": cash - old["cash"],
+        "cash": cash - old["cash"] if bank.get("known") else None,
         "vat": vat - old["vat_paid"],
         "ap": ap_credit,
     }
@@ -540,17 +678,13 @@ def build_snapshot() -> dict[str, Any]:
 
     missing = osv.get("missing_accounts") or []
     warnings = list(osv.get("warnings") or [])
-    if context.get("bank", {}).get("accounts"):
-        vtb = [a for a in context["bank"]["accounts"] if "ВТБ" in (a.get("bank") or "")]
-        if vtb and not vtb[0].get("integrated"):
-            if vtb[0].get("statement_available"):
-                warnings.append(f"ВТБ: {vtb[0].get('operations_count', 3)} операции по 13.11, остаток {num(vtb[0].get('balance')):,.2f} ₽; автоматический обмен не подтверждён")
-            else:
-                warnings.append("ВТБ: счёт в Контуре есть, но выписки и интеграции нет; по ОСВ 51 ориентир 22 000 ₽")
-    if context.get("ens", {}).get("status") == "partial" or any(
-        s.get("id") == "ens" and s.get("status") == "partial" for s in context.get("sources", [])
-    ):
-        warnings.append("Сальдо ЕНС: согласие на автосверку отправлено 18.11, ждём ответ ФНС")
+    for item in bank["accounts"]:
+        if not item["confirmed"]:
+            warnings.append(item["bank"] + " · " + item["status"] + " · проверено " + fmt_datetime(item["checked_at"]))
+    if ens_report.get("balance") is None:
+        warnings.append("ЕНС · требуется снимок сальдо из ФНС или Контур.Экстерна.")
+    elif not is_today(ens_report.get("synced_at"), now):
+        warnings.append(f"ЕНС · последнее сальдо {rub_text(ens_report['balance'])} на {fmt_date(ens_report['as_of'])}.")
     warnings = [w for w in warnings if not ("68.фл" in w and "69" in w)]
     # Старые предупреждения аудита больше не актуальны: 60 и 62 уже видны в новом дашборде.
     warnings = [w for w in warnings if not (
@@ -558,42 +692,25 @@ def build_snapshot() -> dict[str, Any]:
         ("62 кредит" in w and "аванс" in w.lower())
     )]
     if ar_credit > 1_000_000:
-        loan_names = ", ".join(
-            f"{x.get('name')} — {float(x.get('amount') or 0):,.0f} ₽"
-            for x in (loans.get("lenders") or [])
-        )
-        warnings.append(
-            f"62 Кт {ar_credit:,.2f} ₽ — это не покупатели: займы {float(loans.get('loans_total') or 0):,.2f} ₽"
-            + (f" ({loan_names})" if loan_names else "")
-            + f" и взнос в УК {float(loans.get('other_total') or 0):,.2f} ₽. Провести реклассификацию на 66/67 и 80/75."
-        )
-    warnings.append(f"Текущие налоги: {tax_current_net:,.2f} ₽ не покрыто; {enp_unallocated:,.2f} ₽ ЕНП не разнесено")
-    if not bank.get("known"):
-        warnings.append("Деньги: " + cash_error + "; ОСВ 51 — это учёт, а не банк")
-    elif bank.get("stale"):
-        warnings.append(
-            f"Деньги: банк {rub_text(bank.get('amount'))} на {fmt_date(bank.get('as_of'))} "
-            f"(возраст {bank.get('age_text')}); свежее выписки нет"
-        )
+        warnings.append(f"Кредитовое сальдо счёта 62 по ОСВ: {ar_credit:,.2f} ₽. Состав остатка сверяется по договорам.")
+    tax_as_of = t.get("as_of") or context.get("synced_at")
+    current_tax = bool(t) and is_today(t.get("as_of"), now)
+    if current_tax and (tax_current_net > 0 or enp_unallocated > 0):
+        warnings.append(f"Расчёт по регистру на {fmt_date(tax_as_of)} · расхождение {rub_text(tax_current_net)}, остаток ЕНП {rub_text(enp_unallocated)}.")
+    elif not current_tax and not is_today(ens_report.get("synced_at"), now):
+        warnings.append(f"Налоги · последняя разбивка по начислениям и зачетам на {fmt_date(tax_as_of)}. Требуется обновить регистр.")
+    if "80" in missing:
+        capital = read_json(config.DATA_DIR / "capital_registry.json", {}) or {}
+        detail = f" По выписке ЕГРЮЛ на {fmt_date(capital['as_of'])} капитал {rub_text(capital['amount'])}." if capital.get("amount") is not None else ""
+        warnings.append("Уставный капитал · в ОСВ отсутствует строка 80." + detail + " Требуется сверка проводки по счетам 75 и 80.")
 
-    bank_snapshot = context.get("bank", {}) or {}
-    if bank.get("known") and cash_actual:
-        bank_snapshot = dict(bank_snapshot)
-        bank_snapshot["accounts"] = [dict(a) for a in (bank_snapshot.get("accounts") or [])]
-        for a in bank_snapshot["accounts"]:
-            bank_name = str(a.get("bank") or "")
-            if "АЛЬФА" in bank_name.upper():
-                a["balance"] = num(cash_actual.get("alfa"))
-                a["last_sync"] = cash_actual.get("alfa_as_of") or cash_actual.get("as_of")
-            elif "ВТБ" in bank_name.upper():
-                a["balance"] = num(cash_actual.get("vtb"))
-                a["last_sync"] = cash_actual.get("vtb_as_of") or cash_actual.get("as_of")
-        bank_snapshot["balance_total"] = cash
-        bank_snapshot["as_of"] = cash_actual.get("as_of")
-        bank_snapshot["note"] = cash_actual.get("note", "")
-        bank_snapshot["actual"] = cash_actual
-        bank_snapshot["stale"] = bool(bank.get("stale"))
-        bank_snapshot["age_text"] = bank.get("age_text")
+    bank_snapshot = dict(context.get("bank", {}) or {}, exchange=bank_ops.get("exchange") or {})
+    bank_snapshot["accounts"] = [dict(a) for a in bank_snapshot.get("accounts", [])]
+    for a in bank_snapshot["accounts"]:
+        key = "vtb" if "ВТБ" in a.get("bank", "").upper() else "alfa" if "АЛЬФА" in a.get("bank", "").upper() else None
+        a["balance"] = cash_actual.get(key)
+        a["last_sync"] = cash_actual.get(str(key) + "_as_of")
+    bank_snapshot.update(balance_total=bank["amount"], as_of=bank["as_of"], actual=cash_actual, stale=bank["stale"])
 
     risk_context = dict(context)
     risk_context["loans"] = loans
@@ -608,8 +725,8 @@ def build_snapshot() -> dict[str, Any]:
             "company": config.COMPANY,
             "inn": config.COMPANY_INN,
             "kpp": config.COMPANY_KPP,
-            "as_of": osv.get("synced_at") or context.get("synced_at") or datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
-            "synced_at": osv.get("synced_at") or context.get("synced_at"),
+            "as_of": osv.get("synced_at") or context.get("synced_at"),
+            "synced_at": osv.get("synced_at"),
             "version": config.APP_VERSION,
             "ai_enabled": bool(config.AI_API_KEY),
             "ai_model": config.AI_MODEL if config.AI_API_KEY else None,
@@ -621,6 +738,8 @@ def build_snapshot() -> dict[str, Any]:
             "period": osv.get("period"),
             "synced_at": osv.get("synced_at"),
             "row_count": osv.get("row_count"),
+            "source_rows": osv.get("source_rows"),
+            "row_summary": osv.get("row_summary"),
             "accounts": [
                 {
                     "number": key,
@@ -647,7 +766,7 @@ def build_snapshot() -> dict[str, Any]:
             "ap_debit": ap_debit,
             "ap_credit": ap_credit,
             "ap_net": ap_credit - ap_debit,
-            "cash": cash,
+            "cash": bank["amount"],
             "cash_confirmed": cash_confirmed,
             "cash_as_of": cash_as_of,
             "cash_stale_days": cash_stale_days,
@@ -694,6 +813,8 @@ def build_snapshot() -> dict[str, Any]:
         "cash_error": cash_error,
         "tax_split": {
             **t,
+            "as_of": tax_as_of,
+            "current": current_tax,
             "vat_current": vat_current,
             "vat_allocated": vat_allocated,
             "ndfl_allocated": ndfl_allocated,
@@ -706,10 +827,12 @@ def build_snapshot() -> dict[str, Any]:
             "current_net": tax_current_net,
         },
         "ens_setup": context.get("ens_setup", {}),
+        "ens_balance": ens_report,
         "extern": context.get("extern", {}),
         "acts": context.get("acts", []),
         "documents": documents,
         "creditors": creditors,
+        "debtors": details["debtors"],
         "loans": loans,
         "bank_operations": {
             "synced_at": bank_ops.get("synced_at"),
@@ -745,61 +868,62 @@ def build_risks(*, cash: float, ar_debit: float, ar_credit: float, ap_credit: fl
     risks.append({
         "severity": "critical",
         "tag": "Деньги",
-        "title": f"Кредиторка 13,03 млн ₽ при кассе {cash / 1000:,.0f} тыс. ₽",
-        "detail": "Вся кредиторка 60 — ИП Гкфх Хапова Л. Г. (ИНН 165804377769): начислено 14 600 000, оплачено 1 570 000, остаток 13 030 000 ₽. 60 Дт 3 887 703,82 ₽ — авансы: Европлан 2 361 854,29, Профиль 443 330, Онлайн Кардс 373 415,31, БС-ГРУПП 305 000 и др. Чистая кредиторка 9 142 296,18 ₽.",
+        "title": f"Кредиторка поставщикам {ap_credit:,.2f} ₽",
+        "detail": "Конечное кредитовое сальдо счёта 60 по последней ОСВ.",
         "amount": ap_credit,
-        "action": "Сверить с Хаповой договор и поставки",
+        "action": "Сверить задолженность с расшифровкой по поставщикам",
     })
-    t = context.get("loans") or {}
-    lenders = t.get("lenders") or []
-    lender_text = "; ".join(f"{x.get('name')} — {float(x.get('amount') or 0):,.2f}" for x in lenders)
-    risks.append({
-        "severity": "critical",
-        "tag": "Учёт",
-        "title": "62 Кт 8,52 млн ₽ — это займы, а не дебиторка",
-        "detail": f"Займы {t.get('loans_total', 8440000):,.2f} ₽: {lender_text}. Ещё {t.get('other_total', 77777):,.2f} ₽ — взнос в уставный капитал от Федотова Е. В., ошибочно записан в 62 Кт (должно быть 75/80). Всё это висит на 62, а не на 66/67.",
-        "amount": ar_credit,
-        "action": "Разнести займы на 66/67, взнос — на 75/80",
-    })
-    t = context.get("tax_split") or {}
-    vat_current = num_or(t, "vat_current", 0.0)
-    ndfl_alloc = num(t.get("ndfl_allocated")) or 0.0
-    contrib_alloc = num(t.get("contrib_allocated")) or 0.0
-    enp_paid = num(t.get("enp_paid")) or 0.0
-    enp_allocated = num(t.get("enp_allocated")) or 0.0
-    enp_unallocated = num_or(t, "enp_unallocated", 0.0)
-    current_accrued = num_or(t, "current_accrued", vat_current + ndfl + contrib)
-    current_gap = num_or(t, "current_gap", current_accrued - enp_allocated)
-    current_net = num_or(t, "current_net", current_gap - enp_unallocated)
-    risks.append({
-        "severity": "high",
-        "tag": "Налоги",
-        "title": f"Текущие налоги: {current_net:,.2f} ₽ не покрыто",
-        "detail": (
-            f"НДС III кв. — {vat_current:,.2f} ₽, оплачен. НДФЛ — {ndfl:,.2f} ₽, зачтено {ndfl_alloc:,.2f} ₽. "
-            f"Взносы — {contrib:,.2f} ₽, зачтено {contrib_alloc:,.2f} ₽. "
-            f"Оплачено ЕНП {enp_paid:,.2f} ₽, зачтено {enp_allocated:,.2f} ₽, не разнесено {enp_unallocated:,.2f} ₽. "
-            f"Расхождение {current_gap:,.2f} ₽; после зачёта неразнесённого — {current_net:,.2f} ₽."
-        ),
-        "amount": current_net,
-        "action": "Разнести ЕНП и закрыть остаток",
-    })
-    risks.append({
-        "severity": "high",
-        "tag": "Зарплата",
-        "title": "Зарплата 70 не закрыта",
-        "detail": f"70 Кт — {payroll:,.2f} ₽ зарплата к выплате. Это не налог: НДФЛ и взносы учтены отдельно в текущей сверке.",
-        "amount": payroll,
-        "action": "Закрыть 70 и выплатить зарплату",
-    })
-    risks.append({
-        "severity": "high",
-        "tag": "Учёт",
-        "title": "90.02 отсутствует — прибыль не итоговая",
-        "detail": f"Расходы 26/25/44 не закрыты, 01/02 нет, JCB на 08.04. Прибыль 99 — {profit_99:,.2f} ₽ до закрытия, а не чистая прибыль.",
-        "amount": 7170526.69,
-        "action": "Закрыть 26/25/44, ввести ОС, посчитать амортизацию",
-    })
+    if ar_credit > 0:
+        risks.append({
+            "severity": "critical",
+            "tag": "Учёт",
+            "title": f"Кредитовое сальдо счёта 62 — {ar_credit:,.2f} ₽",
+            "detail": f"Дебетовое сальдо покупателей учитывается отдельно и составляет {ar_debit:,.2f} ₽.",
+            "amount": ar_credit,
+            "action": "Сверить состав кредитового остатка по договорам",
+        })
+    if is_today((context.get("tax_split") or {}).get("as_of"), datetime.now(timezone.utc)):
+        t = context.get("tax_split") or {}
+        vat_current = num_or(t, "vat_current", 0.0)
+        ndfl_alloc = num(t.get("ndfl_allocated")) or 0.0
+        contrib_alloc = num(t.get("contrib_allocated")) or 0.0
+        enp_paid = num(t.get("enp_paid")) or 0.0
+        enp_allocated = num(t.get("enp_allocated")) or 0.0
+        enp_unallocated = num_or(t, "enp_unallocated", 0.0)
+        current_accrued = num_or(t, "current_accrued", vat_current + ndfl + contrib)
+        current_gap = num_or(t, "current_gap", current_accrued - enp_allocated)
+        current_net = num_or(t, "current_net", current_gap - enp_unallocated)
+        risks.append({
+            "severity": "high",
+            "tag": "Налоги",
+            "title": f"Текущие налоги: {current_net:,.2f} ₽ не покрыто",
+            "detail": (
+                f"НДС III кв. — {vat_current:,.2f} ₽, оплачен. НДФЛ — {ndfl:,.2f} ₽, зачтено {ndfl_alloc:,.2f} ₽. "
+                f"Взносы — {contrib:,.2f} ₽, зачтено {contrib_alloc:,.2f} ₽. "
+                f"Оплачено ЕНП {enp_paid:,.2f} ₽, зачтено {enp_allocated:,.2f} ₽, не разнесено {enp_unallocated:,.2f} ₽. "
+                f"Расхождение {current_gap:,.2f} ₽; после зачёта неразнесённого — {current_net:,.2f} ₽."
+            ),
+            "amount": current_net,
+            "action": "Разнести ЕНП и закрыть остаток",
+        })
+    if payroll > 0:
+        risks.append({
+            "severity": "high",
+            "tag": "Зарплата",
+            "title": "Зарплата 70 не закрыта",
+            "detail": f"70 Кт — {payroll:,.2f} ₽ зарплата к выплате. Это не налог: НДФЛ и взносы учтены отдельно в текущей сверке.",
+            "amount": payroll,
+            "action": "Закрыть 70 и выплатить зарплату",
+        })
+    if "90.02" in missing:
+        risks.append({
+            "severity": "high",
+            "tag": "Учёт",
+            "title": "90.02 отсутствует — прибыль не итоговая",
+            "detail": f"Расходы 26/25/44 не закрыты, 01/02 нет, JCB на 08.04. Прибыль 99 — {profit_99:,.2f} ₽ до закрытия, а не чистая прибыль.",
+            "amount": profit_99,
+            "action": "Закрыть 26/25/44, ввести ОС, посчитать амортизацию",
+        })
     if context.get("acts"):
         risks.append({
             "severity": "medium",
@@ -809,17 +933,11 @@ def build_risks(*, cash: float, ar_debit: float, ar_credit: float, ap_credit: fl
             "amount": 0,
             "action": "Проверить и подписать вручную",
         })
-    if context.get("nds", {}).get("purchase_discrepancies"):
-        risks.append({
-            "severity": "medium",
-            "tag": "НДС+",
-            "title": f"{context['nds']['purchase_discrepancies']} расхождения в книге покупок",
-            "detail": "НДС+ видит 2 расхождения; нужна детализация по строкам.",
-            "amount": 0,
-            "action": "Открыть расхождения в НДС+",
-        })
-    if "90.02" in missing:
-        pass
+    for quarter in context.get("nds", {}).get("periods", []):
+        count = sum(quarter.get(k, {}).get("differences", 0) for k in ("purchases", "sales"))
+        if count:
+            risks.append(dict(severity="medium", tag="НДС+", title=f"Счета-фактуры с расхождениями: {count}",
+                              detail=quarter["period"], amount=0, action="Проверить книги в НДС+"))
     return risks
 
 
@@ -839,10 +957,20 @@ def health() -> dict[str, Any]:
     osv = read_json(config.DATA_DIR / "osv.json", {}) or {}
     context = read_json(config.DATA_DIR / "context.json", {}) or {}
     bank_ops = read_json(config.DATA_DIR / "bank_operations.json", {}) or {}
-    cash_actual = read_json(config.DATA_DIR / "cash_actual.json", {}) or {}
+    direct = read_json(config.DATA_DIR / "direct_bank.json", {}) or {}
+    ens = read_json(config.DATA_DIR / "ens_balance.json", {}) or {}
+    cash_actual = {}
+    documents = read_json(config.DATA_DIR / "documents.json", {}) or {}
     now = datetime.now(timezone.utc)
-    bank = _bank_balance(cash_actual, context, now)
-    freshness = _freshness(osv, context, bank_ops, cash_actual, now)
+    bank = direct_balances(direct, now)
+    for key, item in zip(("alfa", "vtb"), bank["accounts"]):
+        cash_actual[key + "_confirmed"] = item["confirmed"]
+        if item["confirmed"]:
+            cash_actual[key] = item["amount"]
+            cash_actual[key + "_as_of"] = item["as_of"]
+    cash_actual.update(as_of=bank["as_of"], total=bank["amount"], source=bank["source"])
+    context = source_context(context, osv, ens, bank, now, bank_ops.get("exchange"))
+    freshness = _freshness(osv, context, bank_ops, cash_actual, now, documents, _account_details())
     return {
         "ok": bool(osv) and bool(context),
         "osv_synced_at": osv.get("synced_at"),

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.finresultat.hourly</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string><PROJECT_DIR>/ /Дашборд/collector/hourly_sync.command</string>
+  </array>
+  <key>WorkingDirectory</key><string><PROJECT_DIR>/ /Дашборд</string>
+  <key>StartInterval</key><integer>3600</integer>
+  <key>RunAtLoad</key><true/>
+  <key>ProcessType</key><string>Background</string>
+  <key>ThrottleInterval</key><integer>60</integer>
+  <key>StandardOutPath</key><string><HOME>/Library/Logs/FinResultat/launchd.out.log</string>
+  <key>StandardErrorPath</key><string><HOME>/Library/Logs/FinResultat/launchd.err.log</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HOME</key><string><HOME></string>
+  </dict>
+</dict>
+</plist>

@@ -11,7 +11,7 @@ import ssl
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-ROOT = Path("<PROJECT_DIR>/")
+ROOT = Path("<PROJECT_DIR>/ ")
 CSV = ROOT / "Продажи" / "ЦЕЛИ-СТРОЙ.csv"
 CREDS = Path(os.path.expanduser("~/Documents/deepseek-harness/default-workspace/mail/.creds.json"))
 FROM = json.loads(CREDS.read_text(encoding="utf-8"))["user"]

@@ -34,7 +34,7 @@ INGEST_TOKEN = os.environ.get("INGEST_TOKEN", "").strip()
 CSRF_COOKIE = "fin_csrf"
 SESSION_COOKIE = "fin_session"
 
-ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@resultat.local")
+ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "<EMAIL>")
 ADMIN_NAME = os.environ.get("ADMIN_NAME", "Администратор")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 
@@ -107,3 +107,7 @@ def ensure_secret() -> str:
     except OSError:
         pass
     return value
+
+READ_TOKEN = os.environ.get("READ_TOKEN", "").strip()
+
+WRITE_TOKEN = os.environ.get("WRITE_TOKEN", "").strip()

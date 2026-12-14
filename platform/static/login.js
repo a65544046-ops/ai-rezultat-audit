@@ -2,9 +2,8 @@
   "use strict";
   var root = document.documentElement;
   try {
-    var saved = localStorage.getItem("fin-theme");
+    var saved = localStorage.getItem("fin-theme-studio2");
     if (saved === "light" || saved === "dark") root.setAttribute("data-theme", saved);
-    else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) root.setAttribute("data-theme", "light");
   } catch (e) {}
 
   var form = document.getElementById("login-form");
@@ -12,6 +11,14 @@
   var password = document.getElementById("password");
   var error = document.getElementById("login-error");
   var submit = document.getElementById("login-submit");
+  var savePassword = document.getElementById("save-password");
+  var canStore = window.isSecureContext && typeof window.PasswordCredential === "function" &&
+    navigator.credentials && typeof navigator.credentials.store === "function";
+  if (savePassword && !canStore) {
+    var help = document.getElementById("save-help");
+    savePassword.closest("label").style.display = "none";
+    help.textContent = "Чтобы сохранить пароль, выберите «Сохранить» в предложении браузера после входа. На iPhone используйте автозаполнение из приложения «Пароли».";
+  }
   var passwordToggle = document.getElementById("password-toggle");
   if (passwordToggle && password) {
     passwordToggle.addEventListener("click", function (event) {
@@ -38,6 +45,15 @@
 
   form.addEventListener("submit", async function (event) {
     event.preventDefault();
+    if (submit.disabled) return;
+    if (password.type === "text") passwordToggle.click();
+    var login = { email: email.value.trim(), password: password.value };
+    var trust = document.getElementById("trusted-device");
+    login.trusted_device = Boolean(trust && trust.checked);
+    if (trust) trust.disabled = true;
+    var remember = savePassword && savePassword.checked;
+    [email, password].forEach(function (field) { field.readOnly = true; });
+    if (savePassword) savePassword.disabled = true;
     error.classList.remove("show");
     submit.disabled = true;
     submit.textContent = "Проверяем…";
@@ -46,20 +62,33 @@
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.value.trim(), password: password.value })
+        body: JSON.stringify(login)
       });
       var data = null;
       try { data = await response.json(); } catch (e) {}
-      if (!response.ok) {
+      if (!response.ok || response.redirected || !data || !data.user) {
         showError((data && data.detail) || "Неверный email или пароль");
         password.value = "";
         password.focus();
         return;
       }
+      // Safari and other browsers without PasswordCredential use native form detection.
+      if (remember && canStore && !data.user.must_change) {
+        try {
+          await navigator.credentials.store(new window.PasswordCredential({
+            id: login.email, password: login.password
+          }));
+        } catch (ignored) {
+          // Declining a browser prompt must not block a successful sign-in.
+        }
+      }
       window.location.href = "/";
     } catch (e) {
       showError("Сервер недоступен. Проверьте соединение.");
     } finally {
+      email.readOnly = password.readOnly = false;
+      if (trust) trust.disabled = false;
+      if (savePassword) savePassword.disabled = false;
       submit.disabled = false;
       submit.textContent = "Войти";
     }

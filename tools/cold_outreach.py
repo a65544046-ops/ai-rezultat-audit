@@ -18,7 +18,7 @@ from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 from pathlib import Path
 
-ROOT = Path("<PROJECT_DIR>/")
+ROOT = Path("<PROJECT_DIR>/ ")
 CSV = ROOT / "Продажи" / "ЦЕЛИ-СТРОЙ.csv"
 STOP = ROOT / "Продажи" / "СТОП-ЛИСТ.txt"
 CREDS = Path(os.path.expanduser("~/Documents/deepseek-harness/default-workspace/mail/.creds.json"))
@@ -40,7 +40,7 @@ BODY = """Здравствуйте!
 С уважением,
 Евгений Федотов
 ООО «Результат»
-<MAIL_ACCOUNT> · Telegram: @rezultatdph_bot
+"<MAIL_ACCOUNT>" · Telegram: @rezultatdph_bot
 
 Если предложение не по адресу — ответьте «отписаться», больше писать не будем."""
 
@@ -76,7 +76,7 @@ def build_msg(to: str, company: str) -> EmailMessage:
     msg["Subject"] = SUBJECT
     msg["Date"] = formatdate(localtime=True)
     msg["Message-ID"] = make_msgid(domain="mail.ru")
-    msg["List-Unsubscribe"] = "<mailto:<MAIL_ACCOUNT>?subject=unsubscribe>"
+    msg["List-Unsubscribe"] = "<mailto:"<MAIL_ACCOUNT>"?subject=unsubscribe>"
     msg.set_content(BODY)
     return msg
 

@@ -1,0 +1,20 @@
+/* Изолированные стили каталога ролей; существующие финансовые разделы не меняются. */
+.ai-org{min-width:0}
+.ai-org h3,.ai-org h4{margin:0 0 .7rem}
+.ai-org-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0}
+.ai-org-stat{border:1px solid var(--line,#64748b);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}
+.ai-org-stat strong{font-size:clamp(23px,4vw,38px);font-variant-numeric:tabular-nums}
+.ai-org-stat span{font-size:12px;color:var(--muted,inherit)}
+.ai-org-tools{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
+.ai-org-input{box-sizing:border-box;min-width:0;flex:1 1 180px;padding:10px;border:1px solid var(--line,#64748b);border-radius:8px;font:inherit;color:inherit;background:var(--card,transparent)}
+.ai-org-results{display:grid;gap:16px;margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));align-items:start}
+.ai-org-dept{min-width:0;border:1px solid var(--line,#64748b);padding:12px;border-radius:12px}
+.ai-org-team{border-top:1px solid var(--line,#64748b);padding:9px 0}
+.ai-org-team summary{cursor:pointer;font-weight:600;padding:3px 0}
+.ai-org-team .card-note{margin:8px 0}
+.ai-org-role{display:flex;gap:8px;align-items:flex-start;justify-content:space-between;border-top:1px solid var(--line,#64748b);padding:10px 0;flex-wrap:wrap}
+.ai-org-role>div{flex:1 1 170px;min-width:0;overflow-wrap:anywhere}
+.ai-org-role p{margin:4px 0;font-size:13px}
+.ai-org-role .btn{white-space:normal;text-align:center}
+.ai-org-status{font-size:11px;opacity:.8}
+@media(max-width:480px){.ai-org-stats{gap:5px}.ai-org-stat{padding:7px}.ai-org-role .btn{width:100%}}

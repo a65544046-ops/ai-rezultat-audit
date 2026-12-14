@@ -374,24 +374,23 @@ def fallback(question: str, snapshot: dict[str, Any]) -> str:
         return "Акты сверки в Диадоке:\n" + "\n".join(lines) + "\nПодписание автоматически не выполняется. " + source
 
     if has("ндс+", "расхожд", "книг"):
-        return (
-            f"НДС+ за {nds.get('period', 'III кв. 2026')}: ошибок {nds.get('errors', 0)}, "
-            f"предупреждений {nds.get('warnings', 0)}, расхождений в книге покупок — {nds.get('purchase_discrepancies', 0)}, "
-            f"в книге продаж — {nds.get('sales_discrepancies', 0)}. " + source
-        )
+        lines = []
+        for item in nds.get("periods", []):
+            books = []
+            for key, label in (("purchases", "покупки"), ("sales", "продажи")):
+                book = item[key]
+                books.append(label + ": " + (str(book["differences"]) + " с расхождениями" if book["loaded"] else "книга не загружена"))
+            lines.append(item["period"] + " — " + ", ".join(books))
+        return "\n".join(lines) or "Снимок книг НДС+ пока не получен."
 
     if has("енс"):
-        setup = snapshot.get("ens_setup") or {}
-        if setup.get("status") == "consent_sent":
-            return (
-                "Согласие на автосверку с ЕНС уже отправлено в ФНС 18.11.2026 в 00:46. "
-                "Статус в Экстерне: «Ждём ответ от ФНС». По инструкции данные появляются в течение 3 дней после ответа. "
-                "Пока точного сальдо ЕНС нет: в ОСВ видно только налоговые начисления 68/69 и дебет 68.енп. "
-                "Как только ФНС ответит, подтянем сальдо и резервы в приложение. " + source
-            )
-        return (
-            "Автосверка ЕНС ещё не настроена. Чтобы получать сальдо без сертификата, нужно отправить согласие в ФНС в разделе ЕНС → «Настроить». " + source
-        )
+        ens = snapshot.get("ens_balance") or {}
+        if ens.get("balance") is not None:
+            return f"По данным Экстерна на {ens['as_of']} сальдо ЕНС {rub(ens['balance'])}."
+        return "Для подтверждения сальдо ЕНС нужен снимок ФНС или Экстерна."
+
+    if not (snapshot.get("tax_split") or {}).get("current") and has("875", "сальдо", "налог", "ндс", "ндфл", "взнос"):
+        return "Для текущего расчёта нужен обновлённый регистр начислений и зачётов. Последняя дата регистра: " + str((snapshot.get("tax_split") or {}).get("as_of") or "неизвестна")
 
     if has("875", "старая сумма", "прежняя сумма"):
         return (

@@ -8,7 +8,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-ROOT = Path("<PROJECT_DIR>/")
+ROOT = Path("<PROJECT_DIR>/ ")
 CSV = ROOT / "Продажи" / "ЦЕЛИ-СТРОЙ.csv"
 OUT = ROOT / "Продажи" / "ЛПР.csv"
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124 Safari/537.36"

@@ -131,6 +131,9 @@ class WS:
 def pick_target(substr=""):
     targets = http_json("/json/list")
     pages = [t for t in targets if t.get("type") == "page"]
+    if substr == "evrika":
+        pages = [t for t in pages if t["url"].startswith("https://evrika.kontur.ru/IB/") and "Контур" in t.get("title", "")]
+        pages.sort(key=lambda t: not t["url"].startswith("https://evrika.kontur.ru/IB/Analysis"))
     if substr:
         # exact/prefix target id first (multi-tab friendly)
         for t in pages:

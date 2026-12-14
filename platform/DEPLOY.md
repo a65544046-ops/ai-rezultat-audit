@@ -80,13 +80,13 @@
     <string>--port</string><string>8000</string>
   </array>
   <key>WorkingDirectory</key>
-  <string><PROJECT_DIR>//Дашборд</string>
+  <string><PROJECT_DIR>/ /Дашборд</string>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key>
-  <string><PROJECT_DIR>//Дашборд/app/data/server.log</string>
+  <string><PROJECT_DIR>/ /Дашборд/app/data/server.log</string>
   <key>StandardErrorPath</key>
-  <string><PROJECT_DIR>//Дашборд/app/data/server.log</string>
+  <string><PROJECT_DIR>/ /Дашборд/app/data/server.log</string>
 </dict>
 </plist>
 ```

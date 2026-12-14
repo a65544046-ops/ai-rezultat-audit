@@ -5,9 +5,17 @@
 """
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any
 
-TOLERANCE = 0.01
+def _kopecks(value: Any) -> int:
+    try:
+        amount = Decimal(str(value))
+        if not amount.is_finite():
+            raise ValueError("Сумма должна быть конечной")
+        return int((amount * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    except InvalidOperation as exc:
+        raise ValueError("Не удалось прочитать сумму документа") from exc
 
 
 def _index(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -15,11 +23,13 @@ def _index(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     for row in rows:
         key = str(row.get("number") or row.get("документ") or "").strip()
         if not key:
-            continue
+            raise ValueError("Для сверки требуется номер каждого документа")
+        if key in result:
+            raise ValueError(f"Неоднозначный номер документа в одном списке: {key}")
         result[key] = {
             "number": key,
             "date": str(row.get("date") or ""),
-            "amount": round(float(row.get("amount") or 0), 2),
+            "amount": _kopecks(row.get("amount")),
             "kind": str(row.get("kind") or "upd"),
         }
     return result
@@ -40,11 +50,11 @@ def reconcile(ours: list[dict[str, Any]], theirs: list[dict[str, Any]]) -> dict[
 
     for number in sorted(set(left) & set(right)):
         a, b = left[number], right[number]
-        if abs(a["amount"] - b["amount"]) > TOLERANCE:
+        if a["amount"] != b["amount"]:
             diffs.append({
                 "kind": "amount", "number": number,
                 "ours": a["amount"], "theirs": b["amount"],
-                "delta": round(a["amount"] - b["amount"], 2),
+                "delta": a["amount"] - b["amount"],
             })
         elif a["date"] and b["date"] and a["date"] != b["date"]:
             diffs.append({"kind": "date", "number": number, "ours": a["date"], "theirs": b["date"],
@@ -57,15 +67,19 @@ def reconcile(ours: list[dict[str, Any]], theirs: list[dict[str, Any]]) -> dict[
         diffs.append({"kind": "only_theirs", "number": number, "ours": 0.0,
                       "theirs": right[number]["amount"], "delta": -right[number]["amount"]})
 
-    our_total = round(sum(x["amount"] for x in left.values()), 2)
-    their_total = round(sum(x["amount"] for x in right.values()), 2)
+    for diff in diffs:
+        for field in ("ours", "theirs", "delta"):
+            if isinstance(diff[field], (int, float)):
+                diff[field] /= 100
+    our_total = sum(x["amount"] for x in left.values())
+    their_total = sum(x["amount"] for x in right.values())
     blocking = [d for d in diffs if d["kind"] != "date"]
     return {
         "diffs": diffs,
         "blocking": blocking,
-        "our_total": our_total,
-        "their_total": their_total,
-        "balance_delta": round(our_total - their_total, 2),
+        "our_total": our_total / 100,
+        "their_total": their_total / 100,
+        "balance_delta": (our_total - their_total) / 100,
         "status": "ok" if not blocking else "discrepancy",
         "letter_needed": bool(blocking),
     }
